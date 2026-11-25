@@ -1,0 +1,356 @@
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from plumbcode.checkpoint import CheckpointStore
+from plumbcode.demo import run_demo
+from plumbcode.engine import SessionEngine
+from plumbcode.models import CommandOutcome, ProjectConfig
+from plumbcode.providers import ProviderRouter, load_config, save_config
+
+
+def _workspace(value: str) -> Path:
+    return Path(value).resolve()
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    if load_config(workspace).provider_order and not args.force:
+        existing = workspace / ".plumbcode" / "config.json"
+        if existing.exists():
+            print(f"PlumbCode config already exists at {existing} (use --force to replace).")
+            return 1
+
+    config = ProjectConfig.default()
+    if args.order:
+        names = [p.strip() for p in args.order.split(",") if p.strip()]
+        for name in names:
+            if name not in config.providers:
+                print(f"Unknown provider: {name}")
+                return 1
+        config.provider_order = names
+    if args.local_only:
+        config.local_only = True
+        if not args.order:
+            config.provider_order = ["ollama"]
+    path = save_config(workspace, config)
+    print(f"Initialized PlumbCode at {path}")
+    return 0
+
+
+def _parse_bool(value: str) -> bool:
+    return value.lower() in ("1", "true", "yes", "on")
+
+
+def _cmd_config(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    config = load_config(workspace)
+
+    if args.show or not any(
+        [
+            args.order,
+            args.local_only is not None,
+            args.cooldown,
+            args.enable,
+            args.disable,
+        ]
+    ):
+        print(json.dumps(config.to_dict(), indent=2))
+        return 0
+
+    if args.order:
+        config.provider_order = [p.strip() for p in args.order.split(",") if p.strip()]
+    if args.local_only is not None:
+        config.local_only = _parse_bool(args.local_only)
+    if args.enable:
+        name = args.enable
+        if name in config.providers:
+            config.providers[name].enabled = True
+        else:
+            print(f"Unknown provider: {name}")
+            return 1
+    if args.disable:
+        name = args.disable
+        if name in config.providers:
+            config.providers[name].enabled = False
+        else:
+            print(f"Unknown provider: {name}")
+            return 1
+
+    save_config(workspace, config)
+
+    if args.cooldown:
+        provider, seconds = args.cooldown
+        router = ProviderRouter(workspace, config=config)
+        router.mark_rate_limited(provider, cooldown_seconds=int(seconds))
+        print(f"Set cooldown for {provider}: {seconds}s")
+    return 0
+
+
+def _cmd_providers(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    router = ProviderRouter(workspace)
+    statuses = router.list_statuses(check_availability=args.check)
+    if args.json:
+        print(json.dumps(statuses, indent=2))
+    else:
+        for row in statuses:
+            avail = "available" if row["is_available"] else "unavailable"
+            cool = (
+                f" (cooldown {row['seconds_until_available']}s)"
+                if row["is_cooling_down"]
+                else ""
+            )
+            local = " [local]" if row["is_local"] else ""
+            print(f"{row['name']}: {avail}{cool}{local}")
+    return 0
+
+
+def _cmd_start(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    engine = SessionEngine(workspace)
+    plan = args.plan or []
+    checkpoint = engine.start_session(
+        goal=args.goal,
+        plan_steps=plan,
+        acceptance_criteria=args.acceptance or [],
+        preferred_provider=args.provider,
+        next_action=args.next_action or "",
+    )
+    print(f"Session {checkpoint.session_id} — status={checkpoint.status}")
+    if checkpoint.active_provider:
+        print(f"Active provider: {checkpoint.active_provider}")
+    if checkpoint.pause_reason:
+        print(f"Paused: {checkpoint.pause_reason}")
+    return 0
+
+
+def _cmd_checkpoint(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    store = CheckpointStore(workspace)
+    try:
+        checkpoint = store.load(args.session)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    if args.brief:
+        print(store.render_handover_brief(checkpoint))
+        return 0
+
+    changed = False
+    if args.step_done:
+        store.update_step(checkpoint, args.step_done, "completed")
+        checkpoint = store.load(args.session)
+        changed = True
+    if args.step_fail:
+        store.update_step(checkpoint, args.step_fail, "failed")
+        checkpoint = store.load(args.session)
+        changed = True
+    if args.next_action:
+        checkpoint.next_action = args.next_action
+        changed = True
+    if args.decision:
+        checkpoint.decisions.append(args.decision)
+        changed = True
+    if args.record_cmd:
+        cmd, exit_code, status, summary = args.record_cmd
+        outcome = CommandOutcome(
+            command=cmd,
+            exit_code=int(exit_code),
+            status=status,
+            summary=summary,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+        store.record_command(checkpoint, outcome)
+        checkpoint = store.load(args.session)
+        changed = True
+
+    if not changed:
+        print(json.dumps(checkpoint.to_dict(), indent=2))
+    else:
+        print(f"Updated checkpoint {checkpoint.session_id}")
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    store = CheckpointStore(workspace)
+    try:
+        checkpoint = store.load(args.session)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    payload = {
+        "session_id": checkpoint.session_id,
+        "status": checkpoint.status,
+        "active_provider": checkpoint.active_provider,
+        "pause_reason": checkpoint.pause_reason,
+        "goal": checkpoint.goal,
+        "next_action": checkpoint.next_action,
+        "plan_completed": sum(1 for s in checkpoint.plan if s.status == "completed"),
+        "plan_total": len(checkpoint.plan),
+        "handovers": len(checkpoint.handover_history),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Session: {payload['session_id']}")
+        print(f"Status: {payload['status']}")
+        print(f"Provider: {payload['active_provider']}")
+        print(
+            f"Plan: {payload['plan_completed']}/{payload['plan_total']} steps, "
+            f"{payload['handovers']} handover(s)"
+        )
+        if payload["next_action"]:
+            print(f"Next: {payload['next_action']}")
+    return 0
+
+
+def _cmd_handover(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    engine = SessionEngine(workspace)
+    checkpoint, provider = engine.handover(
+        session_id=args.session,
+        reason=args.reason,
+        cooldown_seconds=args.cooldown,
+        mark_limited=not args.no_limit,
+    )
+    if provider:
+        print(f"Handed over to {provider.name}")
+    else:
+        print(f"Session paused: {checkpoint.pause_reason}")
+    return 0
+
+
+def _cmd_resume(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    engine = SessionEngine(workspace)
+    checkpoint, provider, brief = engine.resume_session(
+        session_id=args.session,
+        provider_override=args.provider,
+    )
+    if provider:
+        print(f"Resumed with provider {provider.name}")
+        print(brief)
+    else:
+        print(f"Session remains paused: {checkpoint.pause_reason}")
+    return 0 if provider else 1
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    demo_dir = Path(args.dir).resolve() if args.dir else None
+    summary = run_demo(
+        demo_dir=demo_dir,
+        keep=args.keep,
+        local_only=args.local_only,
+        as_json=args.json,
+    )
+    return 0 if summary.get("status") == "completed" else 1
+
+
+def _ensure_git_repo(workspace: Path) -> None:
+    if (workspace / ".git").exists():
+        return
+    subprocess.run(["git", "init"], cwd=workspace, capture_output=True, check=False)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="plumbcode",
+        description="Multi-provider AI coding handover for a shared Git workspace.",
+    )
+    parser.add_argument(
+        "--workspace",
+        default=".",
+        help="Git workspace directory (default: current directory)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init", help="Initialize .plumbcode configuration")
+    p_init.add_argument("--order", help="Comma-separated provider order")
+    p_init.add_argument("--local-only", action="store_true")
+    p_init.add_argument("--force", action="store_true")
+    p_init.set_defaults(func=_cmd_init)
+
+    p_config = sub.add_parser("config", help="View or update project configuration")
+    p_config.add_argument("--show", action="store_true")
+    p_config.add_argument("--order", help="Comma-separated provider order")
+    p_config.add_argument("--local-only", metavar="true|false")
+    p_config.add_argument(
+        "--cooldown",
+        nargs=2,
+        metavar=("PROVIDER", "SECONDS"),
+        help="Mark provider as cooling down",
+    )
+    p_config.add_argument("--enable", metavar="PROVIDER")
+    p_config.add_argument("--disable", metavar="PROVIDER")
+    p_config.set_defaults(func=_cmd_config)
+
+    p_providers = sub.add_parser("providers", help="List provider routing status")
+    p_providers.add_argument("--check", action="store_true", help="Probe availability")
+    p_providers.add_argument("--json", action="store_true")
+    p_providers.set_defaults(func=_cmd_providers)
+
+    p_start = sub.add_parser("start", help="Start a new PlumbCode session")
+    p_start.add_argument("--goal", required=True)
+    p_start.add_argument("--plan", action="append", default=[])
+    p_start.add_argument("--acceptance", action="append", default=[])
+    p_start.add_argument("--provider", metavar="NAME")
+    p_start.add_argument("--next-action", default="")
+    p_start.set_defaults(func=_cmd_start)
+
+    p_cp = sub.add_parser("checkpoint", help="Inspect or update a session checkpoint")
+    p_cp.add_argument("--session", metavar="ID")
+    p_cp.add_argument("--brief", action="store_true")
+    p_cp.add_argument("--step-done", metavar="ID")
+    p_cp.add_argument("--step-fail", metavar="ID")
+    p_cp.add_argument("--next-action", metavar="TEXT")
+    p_cp.add_argument("--decision", metavar="TEXT")
+    p_cp.add_argument(
+        "--record-cmd",
+        nargs=4,
+        metavar=("CMD", "EXIT_CODE", "STATUS", "SUMMARY"),
+    )
+    p_cp.set_defaults(func=_cmd_checkpoint)
+
+    p_status = sub.add_parser("status", help="Show session status")
+    p_status.add_argument("--session", metavar="ID")
+    p_status.add_argument("--json", action="store_true")
+    p_status.set_defaults(func=_cmd_status)
+
+    p_handover = sub.add_parser("handover", help="Hand session to the next provider")
+    p_handover.add_argument("--session", metavar="ID")
+    p_handover.add_argument("--reason", default="usage limit reached")
+    p_handover.add_argument("--cooldown", type=int, metavar="SECONDS")
+    p_handover.add_argument("--no-limit", action="store_true")
+    p_handover.set_defaults(func=_cmd_handover)
+
+    p_resume = sub.add_parser("resume", help="Resume a paused session")
+    p_resume.add_argument("--session", metavar="ID")
+    p_resume.add_argument("--provider", metavar="NAME")
+    p_resume.set_defaults(func=_cmd_resume)
+
+    p_demo = sub.add_parser("demo", help="Run the reproducible handover demo")
+    p_demo.add_argument("--dir", metavar="PATH")
+    p_demo.add_argument("--keep", action="store_true")
+    p_demo.add_argument("--local-only", action="store_true")
+    p_demo.add_argument("--json", action="store_true")
+    p_demo.set_defaults(func=_cmd_demo)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    workspace = _workspace(args.workspace)
+    if args.command in ("init", "start", "checkpoint", "handover", "resume", "config"):
+        _ensure_git_repo(workspace)
+    return int(args.func(args))

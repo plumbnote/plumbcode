@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from .models import WorkspaceSnapshot
+
+
+def capture_workspace_snapshot(
+    workspace_dir: Path, max_diff_chars: int = 4000
+) -> WorkspaceSnapshot:
+    """Capture a git workspace snapshot.
+
+    Args:
+        workspace_dir: Path to the workspace directory.
+        max_diff_chars: Maximum characters to include in diff excerpt.
+
+    Returns:
+        WorkspaceSnapshot with branch, changed files, untracked files,
+        diff stat, and truncated diff.
+    """
+    snapshot = WorkspaceSnapshot()
+
+    # Check if it's a git repository
+    git_dir = workspace_dir / ".git"
+    if not git_dir.exists():
+        return snapshot
+
+    def run_git(args: list[str], strip_leading: bool = True) -> str:
+        """Run git command and return stdout."""
+        try:
+            result = subprocess.run(
+                ["git"] + args,
+                cwd=workspace_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return result.stdout.strip() if strip_leading else result.stdout.rstrip("\r\n")
+        except (subprocess.SubprocessError, FileNotFoundError):
+            return ""
+
+    # Get branch name
+    snapshot.branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+
+    # Get changed and untracked files
+    status_output = run_git(["status", "--porcelain"], strip_leading=False)
+    for line in status_output.splitlines():
+        if len(line) >= 3:
+            status_code = line[:2]
+            filename = line[3:]
+            if status_code.strip():
+                snapshot.changed_files.append(filename)
+            if "?" in status_code:
+                snapshot.untracked_files.append(filename)
+
+    # Get diff stat
+    snapshot.diff_stat = run_git(["diff", "--stat"])
+
+    # Get truncated diff
+    full_diff = run_git(["diff"])
+    if len(full_diff) > max_diff_chars:
+        snapshot.diff_excerpt = full_diff[:max_diff_chars] + "\n... (truncated)"
+    else:
+        snapshot.diff_excerpt = full_diff
+
+    return snapshot

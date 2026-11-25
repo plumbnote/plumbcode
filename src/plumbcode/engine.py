@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+from plumbcode.checkpoint import CheckpointStore
+from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
+from plumbcode.providers import ProviderRouter
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class SessionEngine:
+    """Session lifecycle: start, handover, resume, and multi-provider execution."""
+
+    def __init__(
+        self,
+        workspace_dir: Path,
+        router: ProviderRouter | None = None,
+        store: CheckpointStore | None = None,
+    ) -> None:
+        self.workspace_dir = Path(workspace_dir)
+        self.store = store or CheckpointStore(self.workspace_dir)
+        self.router = router or ProviderRouter(self.workspace_dir)
+
+    def _provider_eligible(self, name: str, now: datetime | None = None) -> ProviderConfig | None:
+        cfg = self.router.config.providers.get(name)
+        if cfg is None or not cfg.enabled:
+            return None
+        if self.router.config.local_only and not cfg.local:
+            return None
+        cooling, _ = self.router.is_cooling_down(name, now=now)
+        if cooling:
+            return None
+        return cfg
+
+    def _select_eligible(self, exclude: set[str] | None = None) -> ProviderConfig | None:
+        exclude = exclude or set()
+        for name in self.router.config.provider_order:
+            if name in exclude:
+                continue
+            cfg = self._provider_eligible(name)
+            if cfg is not None:
+                return cfg
+        return None
+
+    def start_session(
+        self,
+        goal: str,
+        plan_steps: list[str],
+        acceptance_criteria: list[str] | None = None,
+        preferred_provider: str | None = None,
+        next_action: str = "",
+    ) -> Checkpoint:
+        provider: ProviderConfig | None = None
+        if preferred_provider:
+            provider = self._provider_eligible(preferred_provider)
+        if provider is None:
+            provider = self._select_eligible()
+
+        if provider is None:
+            checkpoint = self.store.create(
+                goal,
+                plan_steps,
+                acceptance_criteria,
+                active_provider=None,
+                next_action=next_action,
+            )
+            checkpoint.status = "paused"
+            checkpoint.pause_reason = "No eligible providers available"
+            self.store.save(checkpoint)
+            return checkpoint
+
+        checkpoint = self.store.create(
+            goal,
+            plan_steps,
+            acceptance_criteria,
+            active_provider=provider.name,
+            next_action=next_action,
+        )
+        self.store.refresh_workspace(checkpoint)
+        self.store.save(checkpoint)
+        return checkpoint
+
+    def handover(
+        self,
+        session_id: str | None = None,
+        reason: str = "usage limit reached",
+        cooldown_seconds: int | None = None,
+        mark_limited: bool = True,
+    ) -> tuple[Checkpoint, ProviderConfig | None]:
+        checkpoint = self.store.load(session_id)
+        self.store.refresh_workspace(checkpoint)
+        from_provider = checkpoint.active_provider
+
+        if mark_limited and from_provider:
+            self.router.mark_rate_limited(
+                from_provider,
+                reason=reason,
+                cooldown_seconds=cooldown_seconds,
+            )
+
+        exclude: set[str] = set()
+        if mark_limited and from_provider:
+            exclude.add(from_provider)
+
+        next_provider = self._select_eligible(exclude=exclude)
+
+        event = HandoverEvent(
+            timestamp=_utc_now(),
+            from_provider=from_provider,
+            to_provider=next_provider.name if next_provider else None,
+            reason=reason,
+            cooldown_seconds=cooldown_seconds or 0,
+        )
+        checkpoint.handover_history.append(event)
+
+        if next_provider is None:
+            checkpoint.status = "paused"
+            checkpoint.pause_reason = "All providers unavailable or cooling down"
+            checkpoint.active_provider = None
+            self.store.save(checkpoint)
+            return checkpoint, None
+
+        checkpoint.active_provider = next_provider.name
+        checkpoint.status = "active"
+        checkpoint.pause_reason = None
+        self.store.save(checkpoint)
+        return checkpoint, next_provider
+
+    def resume_session(
+        self,
+        session_id: str | None = None,
+        provider_override: str | None = None,
+    ) -> tuple[Checkpoint, ProviderConfig | None, str]:
+        checkpoint = self.store.load(session_id)
+        self.store.refresh_workspace(checkpoint)
+
+        selected: ProviderConfig | None = None
+        if provider_override:
+            selected = self._provider_eligible(provider_override)
+        elif checkpoint.active_provider:
+            selected = self._provider_eligible(checkpoint.active_provider)
+
+        if selected is None:
+            selected = self._select_eligible()
+
+        if selected is not None:
+            checkpoint.active_provider = selected.name
+            checkpoint.status = "active"
+            checkpoint.pause_reason = None
+        else:
+            checkpoint.status = "paused"
+            if not checkpoint.pause_reason:
+                checkpoint.pause_reason = "No eligible providers available"
+
+        self.store.save(checkpoint)
+        brief = self.store.render_handover_brief(checkpoint)
+        return checkpoint, selected, brief
+
+    def _apply_provider_result(self, checkpoint: Checkpoint, result: ProviderResult) -> None:
+        for outcome in result.command_outcomes:
+            self.store.record_command(checkpoint, outcome)
+        if result.decisions:
+            checkpoint.decisions.extend(result.decisions)
+        if result.open_questions:
+            checkpoint.open_questions.extend(result.open_questions)
+        if result.next_action:
+            checkpoint.next_action = result.next_action
+        checkpoint.updated_at = _utc_now()
+        self.store.save(checkpoint)
+
+    def run_with_handover(
+        self,
+        checkpoint: Checkpoint,
+        adapters: dict[str, object],
+        max_handovers: int = 4,
+    ) -> tuple[Checkpoint, list[dict]]:
+        event_log: list[dict] = []
+        handovers_done = 0
+
+        while True:
+            if checkpoint.status in ("completed", "failed", "paused"):
+                break
+
+            provider_name = checkpoint.active_provider
+            if not provider_name:
+                checkpoint.status = "paused"
+                checkpoint.pause_reason = checkpoint.pause_reason or "No active provider"
+                self.store.save(checkpoint)
+                break
+
+            adapter = adapters.get(provider_name)
+            if adapter is None:
+                checkpoint.status = "failed"
+                checkpoint.pause_reason = f"No adapter for provider {provider_name!r}"
+                self.store.save(checkpoint)
+                event_log.append(
+                    {"provider": provider_name, "status": "error", "summary": "missing adapter"}
+                )
+                break
+
+            result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
+            self._apply_provider_result(checkpoint, result)
+            self.store.refresh_workspace(checkpoint)
+
+            event_log.append(
+                {
+                    "provider": provider_name,
+                    "status": result.status,
+                    "summary": result.summary,
+                    "next_action": result.next_action,
+                }
+            )
+
+            if result.status == "completed":
+                checkpoint.status = "completed"
+                for step in checkpoint.plan:
+                    if step.status != "completed":
+                        step.status = "completed"
+                self.store.save(checkpoint)
+                break
+
+            if result.status in ("failed", "error", "interrupted"):
+                checkpoint.status = "failed"
+                if result.summary:
+                    checkpoint.pause_reason = result.summary
+                self.store.save(checkpoint)
+                break
+
+            if result.status == "quota_limited":
+                checkpoint.status = "active"
+                self.store.save(checkpoint)
+                checkpoint, next_provider = self.handover(
+                    session_id=checkpoint.session_id,
+                    reason=result.summary or "usage limit reached",
+                    cooldown_seconds=result.cooldown_seconds,
+                    mark_limited=True,
+                )
+                event_log.append(
+                    {
+                        "event": "handover",
+                        "from": provider_name,
+                        "to": next_provider.name if next_provider else None,
+                        "reason": result.summary,
+                    }
+                )
+                if next_provider is None:
+                    break
+                handovers_done += 1
+                if handovers_done >= max_handovers:
+                    checkpoint.status = "paused"
+                    checkpoint.pause_reason = "Maximum handovers reached"
+                    self.store.save(checkpoint)
+                    break
+                continue
+
+            if result.status == "progress":
+                self.store.save(checkpoint)
+                continue
+
+            checkpoint.status = "paused"
+            self.store.save(checkpoint)
+            break
+
+        return checkpoint, event_log

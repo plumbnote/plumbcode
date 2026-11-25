@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import datetime
+import json
+from pathlib import Path
+
+from .models import (
+    Checkpoint,
+    CommandOutcome,
+    HandoverEvent,
+    PlanStep,
+    WorkspaceSnapshot,
+)
+
+
+class CheckpointStore:
+    """Persistent checkpoint store for PlumbCode sessions."""
+
+    def __init__(self, workspace_dir: Path) -> None:
+        self.workspace_dir = Path(workspace_dir)
+        self.checkpoint_dir = self.workspace_dir / ".plumbcode" / "checkpoints"
+        self.latest_file = self.workspace_dir / ".plumbcode" / "latest.txt"
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    def _path_for(self, session_id: str) -> Path:
+        return self.checkpoint_dir / f"{session_id}.json"
+
+    def create(
+        self,
+        goal: str,
+        plan_steps: list[str],
+        acceptance_criteria: list[str] | None = None,
+        active_provider: str | None = None,
+        next_action: str = "",
+        session_id: str | None = None,
+    ) -> Checkpoint:
+        """Create a new checkpoint."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if session_id is None:
+            session_id = now.replace(":", "-").replace(".", "-")
+
+        plan = [
+            PlanStep(id=f"step-{i}", description=desc)
+            for i, desc in enumerate(plan_steps)
+        ]
+
+        return Checkpoint(
+            session_id=session_id,
+            goal=goal,
+            acceptance_criteria=acceptance_criteria or [],
+            plan=plan,
+            workspace=WorkspaceSnapshot(),
+            command_outcomes=[],
+            decisions=[],
+            open_questions=[],
+            next_action=next_action,
+            active_provider=active_provider,
+            status="active",
+            pause_reason=None,
+            handover_history=[],
+            created_at=now,
+            updated_at=now,
+        )
+
+    def save(self, checkpoint: Checkpoint) -> Path:
+        """Save a checkpoint to disk and update latest pointer."""
+        checkpoint.updated_at = datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat()
+        path = self._path_for(checkpoint.session_id)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(checkpoint.to_dict(), f, indent=2)
+
+        # Update latest pointer
+        with open(self.latest_file, "w", encoding="utf-8") as f:
+            f.write(checkpoint.session_id)
+
+        return path
+
+    def load(self, session_id: str | None = None) -> Checkpoint:
+        """Load a checkpoint by session ID, or the latest if None."""
+        if session_id is None:
+            session_id = self._read_latest()
+        if not session_id:
+            raise FileNotFoundError("No checkpoint sessions found")
+
+        path = self._path_for(session_id)
+        if not path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {session_id}")
+
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        return Checkpoint.from_dict(data)
+
+    def _read_latest(self) -> str | None:
+        """Read the latest session ID from latest.txt."""
+        if self.latest_file.exists():
+            try:
+                return self.latest_file.read_text(encoding="utf-8").strip() or None
+            except OSError:
+                return None
+        return None
+
+    def list_sessions(self) -> list[Checkpoint]:
+        """List all saved checkpoints."""
+        sessions: list[Checkpoint] = []
+        if not self.checkpoint_dir.exists():
+            return sessions
+        for path in sorted(self.checkpoint_dir.glob("*.json")):
+            try:
+                sessions.append(self.load(path.stem))
+            except Exception:
+                continue
+        return sessions
+
+    def refresh_workspace(self, checkpoint: Checkpoint) -> Checkpoint:
+        """Refresh the workspace snapshot from disk."""
+        from .git_utils import capture_workspace_snapshot
+
+        snapshot = capture_workspace_snapshot(self.workspace_dir)
+        snapshot.captured_at = datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat()
+        checkpoint.workspace = snapshot
+        checkpoint.updated_at = datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat()
+        self.save(checkpoint)
+        return checkpoint
+
+    def record_command(self, checkpoint: Checkpoint, outcome: CommandOutcome) -> Checkpoint:
+        """Record a command outcome in the checkpoint."""
+        checkpoint.command_outcomes.append(outcome)
+        checkpoint.updated_at = datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat()
+        self.save(checkpoint)
+        return checkpoint
+
+    def update_step(self, checkpoint: Checkpoint, step_id: str, status: str) -> Checkpoint:
+        """Update a plan step's status."""
+        for step in checkpoint.plan:
+            if step.id == step_id:
+                step.status = status
+                break
+        checkpoint.updated_at = datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat()
+        self.save(checkpoint)
+        return checkpoint
+
+    def first_unfinished_step(self, checkpoint: Checkpoint) -> PlanStep | None:
+        """Return the first plan step that is not completed."""
+        for step in checkpoint.plan:
+            if step.status != "completed":
+                return step
+        return None
+
+    def has_interrupted_commands(self, checkpoint: Checkpoint) -> bool:
+        """Return True if any command outcome has interrupted or unknown status."""
+        return any(
+            outcome.status in ("interrupted", "unknown")
+            for outcome in checkpoint.command_outcomes
+        )
+
+    def render_handover_brief(self, checkpoint: Checkpoint) -> str:
+        """Render a markdown/text handover brief for the checkpoint."""
+        lines: list[str] = []
+        lines.append("# PlumbCode Handover Brief")
+        lines.append("")
+        lines.append(f"Session: {checkpoint.session_id}")
+        lines.append(f"Status: {checkpoint.status}")
+        lines.append(f"Created: {checkpoint.created_at}")
+        lines.append(f"Updated: {checkpoint.updated_at}")
+        lines.append("")
+        if checkpoint.pause_reason:
+            lines.append(f"**Paused:** {checkpoint.pause_reason}")
+            lines.append("")
+        lines.append("## Goal")
+        lines.append(checkpoint.goal)
+        lines.append("")
+        lines.append("## Acceptance Criteria")
+        if checkpoint.acceptance_criteria:
+            for criterion in checkpoint.acceptance_criteria:
+                lines.append(f"- {criterion}")
+        else:
+            lines.append("(none)")
+        lines.append("")
+        lines.append("## Active Provider")
+        lines.append(checkpoint.active_provider or "(none)")
+        lines.append("")
+        lines.append("## Next Action")
+        lines.append(checkpoint.next_action or "(none)")
+        lines.append("")
+        lines.append("## Plan Progress")
+        total = len(checkpoint.plan)
+        completed = sum(1 for s in checkpoint.plan if s.status == "completed")
+        for step in checkpoint.plan:
+            lines.append(f"- [{step.id}] {step.description} — {step.status}")
+        lines.append(f"Total: {completed}/{total} completed")
+        lines.append("")
+        lines.append("## Workspace & Edits")
+        workspace = checkpoint.workspace
+        lines.append(f"Branch: {workspace.branch}")
+        if workspace.changed_files:
+            lines.append("Changed files:")
+            for f in workspace.changed_files:
+                lines.append(f"  - {f}")
+        else:
+            lines.append("Changed files: (none)")
+        if workspace.untracked_files:
+            lines.append("Untracked files:")
+            for f in workspace.untracked_files:
+                lines.append(f"  - {f}")
+        else:
+            lines.append("Untracked files: (none)")
+        if workspace.diff_stat:
+            lines.append("Diff stat:")
+            lines.append(workspace.diff_stat)
+        lines.append("")
+        lines.append("## Evidence / Command Outcomes")
+        if checkpoint.command_outcomes:
+            for outcome in checkpoint.command_outcomes:
+                flag = ""
+                if outcome.status in ("interrupted", "unknown"):
+                    flag = " ⚠️ verify before retrying"
+                lines.append(f"- `{outcome.command}` → {outcome.status}{flag}")
+                if outcome.summary:
+                    lines.append(f"  Summary: {outcome.summary}")
+                if outcome.stdout_tail:
+                    lines.append(f"  stdout: {outcome.stdout_tail}")
+                if outcome.stderr_tail:
+                    lines.append(f"  stderr: {outcome.stderr_tail}")
+        else:
+            lines.append("(none)")
+        lines.append("")
+        lines.append("## Decisions")
+        if checkpoint.decisions:
+            for decision in checkpoint.decisions:
+                lines.append(f"- {decision}")
+        else:
+            lines.append("(none)")
+        lines.append("")
+        lines.append("## Open Questions")
+        if checkpoint.open_questions:
+            for question in checkpoint.open_questions:
+                lines.append(f"- {question}")
+        else:
+            lines.append("(none)")
+        lines.append("")
+        if self.has_interrupted_commands(checkpoint):
+            lines.append("## ⚠️ Verification Required")
+            lines.append(
+                "Some commands had interrupted or unknown results. "
+                "Verify their state before retrying."
+            )
+            lines.append("")
+
+        return "\n".join(lines)
