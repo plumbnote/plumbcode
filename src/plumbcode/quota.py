@@ -44,7 +44,11 @@ _PROVIDER_PATTERNS: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"\bkimi\s+(?:code\s+)?(?:quota|membership|usage)\s+limit\b", re.IGNORECASE), "Kimi Code usage limit reached"),
     ],
     "opencode": [
-        (re.compile(r"\bfree-models-per-min\b|\bopenrouter\s+rate\s+limit\b", re.IGNORECASE), "OpenCode / upstream provider rate limit exceeded"),
+        (re.compile(r"\bfree-models-per-min\b|\bopenrouter\s+rate\s+limit\b", re.IGNORECASE), "OpenCode / OpenRouter rate limit exceeded"),
+        (re.compile(r"\bRESOURCE_EXHAUSTED\b|\bquota\s+exceeded\s+for\s+quota\s+metric\b", re.IGNORECASE), "Google Gemini quota exhausted"),
+        (re.compile(r"\brate_limit_exceeded\b|\btokens\s+per\s+minute\s*\(TPM\)", re.IGNORECASE), "Groq / upstream TPM rate limit exceeded"),
+        (re.compile(r"\bconcurrency\s+limit\b|\bcode[:\s\"']*1302\b", re.IGNORECASE), "Z.ai rate/concurrency limit exceeded"),
+        (re.compile(r"\bkilo\b.*\b(?:429|rate\s*limit|quota)\b", re.IGNORECASE), "Kilo gateway rate limit exceeded"),
     ],
     "ollama": [
         (re.compile(r"\bout\s+of\s+memory\b|\bcuda\s+out\s+of\s+memory\b|\brequires\s+more\s+system\s+memory\b", re.IGNORECASE), "Local Ollama memory limit exceeded"),

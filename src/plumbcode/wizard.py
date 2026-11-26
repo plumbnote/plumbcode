@@ -6,7 +6,7 @@ from pathlib import Path
 
 from plumbcode.models import ProjectConfig
 from plumbcode.plumbcenter import (
-    DEFAULT_PLUMBCENTER_PATH,
+    default_providers_path,
     load_plumbcenter_providers,
     recommend_plumbcode_config,
 )
@@ -46,7 +46,7 @@ def run_init_wizard(
 ) -> ProjectConfig:
     """Build and save ``.plumbcode/config.json``, starting from any existing one."""
     workspace_dir = Path(workspace_dir)
-    plumbcenter_path = Path(providers_json) if providers_json else DEFAULT_PLUMBCENTER_PATH
+    plumbcenter_path = Path(providers_json) if providers_json else default_providers_path()
     plumbcenter_data = load_plumbcenter_providers(plumbcenter_path)
 
     config = load_config(workspace_dir)
@@ -61,7 +61,12 @@ def run_init_wizard(
             answer = input_fn("Import recommended settings from PlumbCenter? [Y/n]: ")
             use_import = _parse_yes_no(str(answer), default=True)
         if use_import:
-            config, notes = recommend_plumbcode_config(plumbcenter_data, config)
+            config, notes = recommend_plumbcode_config(
+                plumbcenter_data,
+                config,
+                check_secrets=True,
+                home=plumbcenter_path.parent,
+            )
             for note in notes:
                 output_fn(f"  - {note}")
     elif providers_json:
