@@ -288,26 +288,30 @@ def _cmd_handover(args: argparse.Namespace) -> int:
     return 0
 
 
-def _pick_session_interactive(store: CheckpointStore, use_color: bool) -> str | None:
+def _pick_session_interactive(store: CheckpointStore, use_color: bool) -> tuple[bool, str | None]:
     sessions = store.list_sessions()
     if not sessions:
-        return None
+        return True, None
     if len(sessions) == 1:
-        return sessions[0].session_id
+        return True, sessions[0].session_id
     print("Available PlumbCode sessions:")
     for idx, cp in enumerate(sessions, start=1):
         goal_preview = cp.goal[:60] + ("..." if len(cp.goal) > 60 else "")
         print(f"  [{idx}] {cp.session_id} ({cp.status} @ {cp.active_provider or 'none'}) — {goal_preview}")
-    choice = input(f"Select session [1-{len(sessions)}, default {len(sessions)}]: ").strip()
+    choice = input(f"Select session [1-{len(sessions)}, default {len(sessions)}, q to cancel]: ").strip()
     if not choice:
-        return sessions[-1].session_id
+        return True, sessions[-1].session_id
+    if choice.lower() in ("q", "quit", "exit"):
+        print("Interactive resume cancelled.")
+        return False, None
     try:
         index = int(choice)
         if 1 <= index <= len(sessions):
-            return sessions[index - 1].session_id
+            return True, sessions[index - 1].session_id
     except ValueError:
         pass
-    return sessions[-1].session_id
+    print(f"Invalid session selection: {choice!r} (expected 1-{len(sessions)} or 'q').")
+    return False, None
 
 
 def _cmd_resume(args: argparse.Namespace) -> int:
@@ -321,25 +325,43 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     if getattr(args, "interactive", False):
         try:
             if not session_id:
-                session_id = _pick_session_interactive(engine.store, use_color=use_color)
+                ok, session_id = _pick_session_interactive(engine.store, use_color=use_color)
+                if not ok:
+                    return 1
             if not provider_override:
                 statuses = router.list_statuses()
                 print(render_providers_table(statuses, local_only=router.config.local_only, use_color=use_color))
-                entered = input("Provider override (Enter to keep/auto-select): ").strip()
+                entered = input("Provider override (Enter to keep/auto-select, q to cancel): ").strip()
+                if entered.lower() in ("q", "quit", "exit"):
+                    print("Interactive resume cancelled.")
+                    return 1
                 if entered:
                     provider_override = entered
         except (EOFError, KeyboardInterrupt):
             print("\nInteractive resume cancelled.")
             return 1
 
+    if provider_override and provider_override not in router.config.providers:
+        known = ", ".join(router.config.providers.keys())
+        print(f"Unknown provider: {provider_override!r} (known: {known})")
+        return 1
+
     try:
-        checkpoint, provider, brief = engine.resume_session(
-            session_id=session_id,
-            provider_override=provider_override,
-        )
+        existing_cp = engine.store.load(session_id)
     except FileNotFoundError as exc:
         print(exc)
         return 1
+
+    if getattr(args, "run", False) and existing_cp.status == "completed":
+        if getattr(args, "replay", False) or getattr(args, "interactive", False):
+            print(render_handover_replay(existing_cp, use_color=use_color))
+        print(f"Session {existing_cp.session_id} is already completed; nothing was executed.")
+        return 0
+
+    checkpoint, provider, brief = engine.resume_session(
+        session_id=existing_cp.session_id,
+        provider_override=provider_override,
+    )
 
     if getattr(args, "replay", False) or getattr(args, "interactive", False):
         print(render_handover_replay(checkpoint, use_color=use_color))

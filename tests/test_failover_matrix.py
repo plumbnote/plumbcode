@@ -268,3 +268,110 @@ class TestStreamingAndInteractiveResumeReplay:
         assert "running" in out
         assert "claude-code" in out
         assert "COMPLETED" in out
+
+
+class TestPR5ReviewerRegressions:
+    def test_checkpoint_and_brief_redact_api_keys_in_stdout(self, tmp_path: Path):
+        fake_key = "sk-proj-fakeSecretKey1234567890abcdef"
+        fake_groq = "gsk_fakeGroqToken1234567890abcdef"
+        store = CheckpointStore(tmp_path)
+        cp = store.create(goal="Run provider", plan_steps=["Step 1"], active_provider="codex")
+        store.record_command(
+            cp,
+            CommandOutcome(
+                command="codex exec ...",
+                exit_code=1,
+                status="failed",
+                summary=f"Auth failed for {fake_key}",
+                stdout_tail=f"OPENAI_API_KEY={fake_key} GROQ={fake_groq}",
+                stderr_tail="Authorization: Bearer tok_supersecretvalue123456",
+            ),
+        )
+        saved_text = (tmp_path / ".plumbcode" / "checkpoints" / f"{cp.session_id}.json").read_text(
+            encoding="utf-8"
+        )
+        brief = store.render_handover_brief(store.load(cp.session_id))
+        for text in (saved_text, brief):
+            assert fake_key not in text
+            assert fake_groq not in text
+            assert "tok_supersecretvalue123456" not in text
+            assert "[REDACTED]" in text
+
+    def test_interactive_resume_rejects_invalid_choice_and_quit(
+        self, tmp_path: Path, monkeypatch, capsys
+    ):
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        main(["--workspace", str(ws), "init"])
+        store = CheckpointStore(ws)
+        cp1 = store.create(goal="Session one", plan_steps=["S1"], active_provider="claude-code", session_id="s1")
+        cp1.status = "paused"
+        store.save(cp1)
+        cp2 = store.create(goal="Session two", plan_steps=["S2"], active_provider="codex", session_id="s2")
+        cp2.status = "paused"
+        store.save(cp2)
+
+        for bad_input in ("9", "q", "abc"):
+            monkeypatch.setattr("builtins.input", lambda _p="", val=bad_input: val)
+            rc = main(["--workspace", str(ws), "--no-color", "resume", "--interactive"])
+            assert rc == 1
+            # Ensure s2 was NOT silently resumed
+            assert store.load("s2").status == "paused"
+
+    def test_resume_rejects_unknown_provider_override(self, tmp_path: Path, capsys):
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        main(["--workspace", str(ws), "init"])
+        main(["--workspace", str(ws), "start", "--goal", "Test unknown provider"])
+        capsys.readouterr()
+        rc = main(["--workspace", str(ws), "resume", "--provider", "does-not-exist"])
+        assert rc == 1
+        assert "Unknown provider" in capsys.readouterr().out
+
+    def test_resume_run_does_not_rerun_completed_session(
+        self, tmp_path: Path, monkeypatch, capsys
+    ):
+        called: list[str] = []
+
+        class SpyAdapter(ProviderAdapter):
+            name = "claude-code"
+            display_name = "Claude Code"
+
+            def check_available(self):
+                return True, ""
+
+            def execute(self, checkpoint, workspace_dir):
+                called.append(self.name)
+                return ProviderResult(provider=self.name, status="completed")
+
+        monkeypatch.setattr(
+            ProviderRouter,
+            "get_adapters",
+            lambda self: {"claude-code": SpyAdapter()},
+        )
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        main(["--workspace", str(ws), "init"])
+        store = CheckpointStore(ws)
+        cp = store.create(goal="Already done", plan_steps=["Done"], active_provider="claude-code")
+        cp.status = "completed"
+        store.save(cp)
+        capsys.readouterr()
+
+        rc = main(["--workspace", str(ws), "resume", "--run"])
+        assert rc == 0
+        assert called == []
+        assert "already completed" in capsys.readouterr().out.lower()
+
+    def test_streaming_events_encode_cleanly_in_cp1252(self, monkeypatch):
+        import io
+
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", stream)
+        for ev in (
+            {"event": "provider_start", "provider": "claude-code", "step": "Run tests"},
+            {"event": "handover", "from": "claude-code", "to": "codex", "reason": "quota"},
+            {"provider": "codex", "status": "completed", "summary": "Done"},
+        ):
+            line = render_streaming_event(ev, use_color=False)
+            line.encode("cp1252")
