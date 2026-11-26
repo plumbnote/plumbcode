@@ -197,3 +197,64 @@ class TestPlumbCenterUpstreamQuotaSignals:
         assert detect_quota_signal("opencode", 'Z.ai error code: "1302" concurrency limit', exit_code=1).detected is True
         assert detect_quota_signal("opencode", "Kilo gateway returned 429 rate limit", exit_code=1).detected is True
         assert detect_quota_signal("opencode", "RESOURCE_EXHAUSTED handled in tests", exit_code=0).detected is False
+
+
+class TestPR3ReviewerRegressions:
+    def test_malformed_base_url_does_not_crash_loader_or_wizard(self, tmp_path: Path):
+        from plumbcode.wizard import run_init_wizard
+
+        pfile = tmp_path / "providers.json"
+        pfile.write_text(
+            json.dumps(
+                {
+                    "providers": {
+                        "openai": {
+                            "enabled": True,
+                            "base_url": "https://[broken",
+                            "default_model": "gpt-4.1-mini",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        loaded = load_plumbcenter_providers(pfile)
+        assert "openai" in loaded
+        assert "base_url" not in loaded["openai"]
+
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        cfg = run_init_wizard(ws, providers_json=pfile, output_fn=lambda _: None, non_interactive=True)
+        assert cfg.provider_order == ["codex"]
+
+    def test_cli_wizard_respects_plumbnote_home_and_checks_secrets(
+        self, tmp_path: Path, monkeypatch, capsys
+    ):
+        from plumbcode.cli import main
+
+        home = tmp_path / "plumbnote-home"
+        home.mkdir()
+        (home / "providers.json").write_text(
+            json.dumps(
+                {
+                    "providers": {
+                        "openai": {"enabled": True, "secret": "keyring"},
+                        "ollama": {"enabled": True, "default_model": "qwen2.5-coder:7b"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        secrets_dir = home / "secrets"
+        secrets_dir.mkdir()
+        (secrets_dir / "provider.openai.dpapi").write_bytes(b"encrypted-blob")
+
+        monkeypatch.setenv("PLUMBNOTE_HOME", str(home))
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        rc = main(["--workspace", str(ws), "--no-color", "wizard", "--non-interactive"])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "credential present" in out
+        assert "codex" in out
+        assert "qwen2.5-coder:7b" in out

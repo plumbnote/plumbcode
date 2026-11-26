@@ -108,10 +108,13 @@ def _sanitize_base_url(value: Any) -> str | None:
     raw = value.strip()
     if not raw or any(ch in raw for ch in ("\n", "\r", "\t", " ")):
         return None
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
     if parts.username or parts.password:
         return None
-    host = (parts.hostname or "").lower()
     if not host:
         return None
     if parts.scheme == "https":
