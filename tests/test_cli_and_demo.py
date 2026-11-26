@@ -2,17 +2,41 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from plumbcode import ui
+from plumbcode.checkpoint import CheckpointStore
 from plumbcode.cli import main
 from plumbcode.demo import run_demo
 from plumbcode.engine import SessionEngine
-from plumbcode.checkpoint import CheckpointStore
-from plumbcode.providers import ProviderRouter, load_config
+from plumbcode.models import (
+    Checkpoint,
+    CommandOutcome,
+    HandoverEvent,
+    PlanStep,
+    ProjectConfig,
+    ProviderResult,
+    WorkspaceSnapshot,
+)
+from plumbcode.plumbcenter import (
+    load_plumbcenter_providers,
+    recommend_plumbcode_config,
+)
+from plumbcode.providers import (
+    ProviderAdapter,
+    ProviderRouter,
+    load_config,
+    save_config,
+)
+from plumbcode.wizard import run_init_wizard
 
 
 def _init_git(path: Path) -> None:
@@ -30,6 +54,28 @@ def git_workspace(tmp_path: Path) -> Path:
     ws.mkdir()
     _init_git(ws)
     return ws
+
+
+def _fake_adapters(monkeypatch, calls: list[str]) -> None:
+    """Replace every real adapter so tests never launch a provider CLI."""
+
+    class Fake(ProviderAdapter):
+        def __init__(self, name: str) -> None:
+            super().__init__()
+            self.name = name
+
+        def check_available(self):
+            return True, ""
+
+        def execute(self, checkpoint, workspace_dir):
+            calls.append(self.name)
+            return ProviderResult(provider=self.name, status="completed")
+
+    monkeypatch.setattr(
+        ProviderRouter,
+        "get_adapters",
+        lambda self: {name: Fake(name) for name in self.config.providers},
+    )
 
 
 class TestCLIInitAndConfig:
@@ -231,3 +277,468 @@ class TestDemoPauseOnCooldown:
         )
         assert checkpoint.status == "paused"
         assert checkpoint.active_provider is None
+
+
+def _write_providers(tmp_path: Path, data, encoding: str = "utf-8") -> Path:
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps(data), encoding=encoding)
+    return path
+
+
+def _scripted(*answers: str):
+    queue = iter(answers)
+    return lambda _prompt: next(queue)
+
+
+def _quiet(*_args) -> None:
+    return None
+
+
+def _sample_checkpoint() -> Checkpoint:
+    return Checkpoint(
+        session_id="s-1",
+        goal="Fix the parser",
+        plan=[
+            PlanStep("step-0", "Reproduce", "completed"),
+            PlanStep("step-1", "Fix", "pending"),
+        ],
+        workspace=WorkspaceSnapshot(
+            branch="fix/eof", changed_files=["a.py"], untracked_files=["b.py"]
+        ),
+        command_outcomes=[
+            CommandOutcome(
+                command="pytest -q",
+                exit_code=1,
+                status="failed",
+                summary="expected 2 rows",
+                timestamp="2026-11-25T10:00:00+00:00",
+            ),
+            CommandOutcome(
+                command="codex exec line one\nline two \x1b[31mred",
+                exit_code=0,
+                status="passed",
+                timestamp="2026-11-25T10:10:00+00:00",
+            ),
+        ],
+        handover_history=[
+            HandoverEvent(
+                timestamp="2026-11-25T10:05:00+00:00",
+                from_provider="claude-code",
+                to_provider="codex",
+                reason="usage window exhausted",
+                cooldown_seconds=900,
+            )
+        ],
+        active_provider="codex",
+        next_action="Run the suite",
+    )
+
+
+class TestPlumbCenter:
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            {"providers": {"openai": {}, "ollama": {}}},
+            {"providers": [{"id": "openai"}, {"id": "ollama"}]},
+            [{"id": "a1b2", "type": "openai"}, {"name": "ollama"}],
+            {"version": 1, "openai": {}, "ollama": {}},
+        ],
+    )
+    def test_accepts_flexible_shapes(self, tmp_path: Path, shape):
+        data = load_plumbcenter_providers(_write_providers(tmp_path, shape))
+        config, _ = recommend_plumbcode_config(data)
+        assert config.provider_order == ["codex", "ollama"]
+
+    @pytest.mark.parametrize(
+        "vendor, expected",
+        [
+            ("anthropic", "claude-code"),
+            ("openai", "codex"),
+            ("openrouter", "opencode"),
+            ("groq", "opencode"),
+            ("google", "opencode"),
+            ("gemini", "opencode"),
+            ("zai", "opencode"),
+            ("z.ai", "opencode"),
+            ("Z.ai", "opencode"),
+            ("kilo", "opencode"),
+            ("openrouter-free", "opencode"),
+            ("ollama", "ollama"),
+        ],
+    )
+    def test_vendor_mapping(self, vendor: str, expected: str):
+        config, _ = recommend_plumbcode_config({vendor.lower(): {}})
+        assert config.provider_order == [expected]
+
+    def test_never_copies_or_reports_secrets(self, tmp_path: Path):
+        secret = "sk-do-not-leak-123"
+        path = _write_providers(
+            tmp_path,
+            {
+                "providers": {
+                    "openai": {
+                        "api_key": secret,
+                        "key": secret,
+                        "authorization": secret,
+                        "headers": {"x-auth": secret},
+                        "base_url": f"https://user:{secret}@example.invalid",
+                        "models": [{"id": "gpt", "key": secret}],
+                    }
+                }
+            },
+        )
+        data = load_plumbcenter_providers(path)
+        config, notes = recommend_plumbcode_config(data)
+        assert secret not in json.dumps([data, config.to_dict(), notes])
+
+        lines: list[str] = []
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        run_init_wizard(
+            ws, providers_json=path, output_fn=lines.append, non_interactive=True
+        )
+        saved = (ws / ".plumbcode" / "config.json").read_text(encoding="utf-8")
+        assert secret not in saved + "\n".join(lines)
+
+    @pytest.mark.parametrize(
+        "content", [b"", b"{not json", b"42", b'"text"', b"\xff\xfe\x00"]
+    )
+    def test_malformed_files_return_empty(self, tmp_path: Path, content: bytes):
+        path = tmp_path / "providers.json"
+        path.write_bytes(content)
+        assert load_plumbcenter_providers(path) == {}
+
+    def test_missing_file_and_directory_return_empty(self, tmp_path: Path):
+        assert load_plumbcenter_providers(tmp_path / "missing.json") == {}
+        assert load_plumbcenter_providers(tmp_path) == {}
+
+    def test_utf8_bom_is_accepted(self, tmp_path: Path):
+        path = _write_providers(tmp_path, {"openai": {}}, encoding="utf-8-sig")
+        assert "openai" in load_plumbcenter_providers(path)
+
+    def test_disabled_entries_are_skipped(self):
+        config, notes = recommend_plumbcode_config(
+            {"openai": {"enabled": False}, "ollama": {}}
+        )
+        assert config.provider_order == ["ollama"]
+        assert any("disabled in PlumbCenter" in note for note in notes)
+
+    def test_base_is_untouched_and_other_providers_stay_enabled(self):
+        base = ProjectConfig.default()
+        original = base.to_dict()
+        config, _ = recommend_plumbcode_config(
+            {"ollama": {"models": ["llama3.1:8b"]}}, base
+        )
+        assert base.to_dict() == original
+        assert config.providers["ollama"].model == "llama3.1:8b"
+        assert config.providers["claude-code"].enabled is True
+
+    def test_unknown_only_keeps_current_order(self):
+        config, _ = recommend_plumbcode_config({"mystery": {}})
+        assert config.provider_order == ProjectConfig.default().provider_order
+
+
+class TestWizard:
+    def test_interactive_answers_are_saved(self, tmp_path: Path):
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            input_fn=_scripted("n", "codex, ollama, codex, nope", "600", "phi4"),
+            output_fn=_quiet,
+        )
+        assert config.provider_order == ["codex", "ollama"]
+        assert config.providers["codex"].cooldown_seconds == 600
+        assert config.providers["ollama"].model == "phi4"
+        assert load_config(tmp_path).to_dict() == config.to_dict()
+
+    def test_blank_answers_keep_defaults(self, tmp_path: Path):
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            input_fn=_scripted("", "", "", ""),
+            output_fn=_quiet,
+        )
+        assert config.to_dict() == ProjectConfig.default().to_dict()
+
+    @pytest.mark.parametrize("bad", ["abc", "0", "-5"])
+    def test_invalid_cooldown_is_ignored(self, tmp_path: Path, bad: str):
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            input_fn=_scripted("n", "", bad, ""),
+            output_fn=_quiet,
+        )
+        assert config.providers["codex"].cooldown_seconds == 900
+
+    def test_all_unknown_order_falls_back(self, tmp_path: Path):
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            input_fn=_scripted("n", "nope", "", ""),
+            output_fn=_quiet,
+        )
+        assert config.provider_order == ProjectConfig.default().provider_order
+
+    def test_local_only_does_not_disable_cloud_providers(self, tmp_path: Path):
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            input_fn=_scripted("y", "codex", "", ""),
+            output_fn=_quiet,
+        )
+        assert config.local_only is True
+        assert config.provider_order == ["ollama"]
+        assert config.providers["codex"].enabled is True
+
+    def test_rerun_preserves_custom_settings(self, tmp_path: Path):
+        config = ProjectConfig.default()
+        config.provider_order = ["kimi-code", "ollama"]
+        config.providers["kimi-code"].command = "kimi-custom"
+        config.providers["kimi-code"].cooldown_seconds = 42
+        save_config(tmp_path, config)
+        result = run_init_wizard(
+            tmp_path,
+            providers_json=tmp_path / "none.json",
+            output_fn=_quiet,
+            non_interactive=True,
+        )
+        assert result.to_dict() == config.to_dict()
+
+    def test_declining_import(self, tmp_path: Path):
+        path = _write_providers(tmp_path, {"ollama": {"model": "llama3.1:8b"}})
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=path,
+            input_fn=_scripted("n", "", "", "", ""),
+            output_fn=_quiet,
+        )
+        assert config.provider_order == ProjectConfig.default().provider_order
+
+    def test_non_interactive_import_never_prompts(self, tmp_path: Path):
+        path = _write_providers(
+            tmp_path, {"openai": {}, "ollama": {"model": "llama3.1:8b"}}
+        )
+
+        def fail(_prompt):
+            raise AssertionError("non-interactive mode must not prompt")
+
+        config = run_init_wizard(
+            tmp_path,
+            providers_json=path,
+            input_fn=fail,
+            output_fn=_quiet,
+            non_interactive=True,
+        )
+        assert config.provider_order == ["codex", "ollama"]
+        assert config.providers["ollama"].model == "llama3.1:8b"
+
+    @pytest.mark.parametrize("command", [["wizard"], ["init", "--wizard"]])
+    def test_cli_entry_points(self, git_workspace: Path, tmp_path: Path, command):
+        path = _write_providers(tmp_path, {"anthropic": {}})
+        rc = main(
+            ["--workspace", str(git_workspace), *command]
+            + ["--plumbcenter-file", str(path), "--non-interactive"]
+        )
+        assert rc == 0
+        assert load_config(git_workspace).provider_order == ["claude-code"]
+
+    def test_init_wizard_respects_existing_config(self, git_workspace: Path):
+        main(["--workspace", str(git_workspace), "init"])
+        args = ["--workspace", str(git_workspace), "init", "--wizard"]
+        assert main(args + ["--non-interactive"]) == 1
+        assert main(args + ["--non-interactive", "--force"]) == 0
+
+    def test_init_wizard_rejects_conflicting_flags(self, git_workspace: Path):
+        assert (
+            main(["--workspace", str(git_workspace), "init", "--wizard", "--local-only"])
+            == 1
+        )
+
+    def test_closed_stdin_cancels_cleanly(
+        self, git_workspace: Path, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+        rc = main(
+            ["--workspace", str(git_workspace), "wizard"]
+            + ["--plumbcenter-file", str(git_workspace / "none.json")]
+        )
+        assert rc == 1
+        assert "cancelled" in capsys.readouterr().out
+        assert not (git_workspace / ".plumbcode" / "config.json").exists()
+
+
+class TestUI:
+    def test_supports_color_switches(self, monkeypatch):
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        assert ui.supports_color() is True
+        assert ui.supports_color(no_color=True) is False
+        monkeypatch.setenv("NO_COLOR", "1")
+        assert ui.supports_color() is False
+
+    def test_non_tty_has_no_color(self, monkeypatch):
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.delenv("FORCE_COLOR", raising=False)
+        monkeypatch.setattr(sys, "stdout", io.StringIO())
+        assert ui.supports_color() is False
+
+    @pytest.mark.parametrize("use_color", [False, True])
+    def test_table_columns_stay_aligned(self, use_color: bool):
+        statuses = [
+            {"name": "claude-code", "enabled": True, "is_cooling_down": True,
+             "seconds_until_available": 125, "capabilities": ["code"]},
+            {"name": "codex", "enabled": False, "capabilities": ["code"]},
+            {"name": "kimi-code", "enabled": True, "is_available": False},
+            {"name": "ollama", "enabled": True, "is_local": True},
+        ]
+        text = ui.render_providers_table(statuses, use_color=use_color)
+        assert ("\x1b[" in text) is use_color
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", text)
+        for badge in ("[COOLDOWN]", "[DISABLED]", "[UNAVAILABLE]", "[READY]"):
+            assert badge in plain
+        assert "2m 5s" in plain
+        rows = plain.splitlines()[3:]
+        separators = [[i for i, c in enumerate(r) if c in "│|"] for r in rows]
+        assert all(s == separators[0] for s in separators)
+
+    def test_local_only_marks_cloud_disabled(self):
+        text = ui.render_providers_table(
+            [{"name": "codex", "enabled": True, "is_local": False}], local_only=True
+        )
+        assert "[DISABLED]" in text
+
+    def test_empty_table(self):
+        assert "(no rows)" in ui.render_table(["A"], [])
+
+    def test_status_panel(self):
+        text = ui.render_status_panel(_sample_checkpoint())
+        for expected in (
+            "Fix the parser", "codex", "[ACTIVE]", "1/2", "Reproduce",
+            "fix/eof", "Changed files: 2", "Run the suite",
+        ):
+            assert expected in text
+        assert "\x1b[" not in text
+
+    def test_timeline_is_chronological_and_sanitized(self):
+        text = ui.render_handover_timeline(_sample_checkpoint())
+        assert "\x1b" not in text
+        assert "codex exec line one line two red" in text
+        assert (
+            text.index("pytest -q")
+            < text.index("usage window exhausted")
+            < text.index("codex exec")
+            < text.index("Current:")
+        )
+        assert "Cooldown: 15m 0s" in text
+        assert "[PASSED]" in text and "[FAILED]" in text
+
+    def test_legacy_encoding_falls_back_to_ascii(self, monkeypatch):
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", stream)
+        checkpoint = _sample_checkpoint()
+        for text in (
+            ui.render_handover_timeline(checkpoint),
+            ui.render_status_panel(checkpoint),
+            ui.render_table(["A", "B"], [["1", "2"]]),
+        ):
+            text.encode("cp1252")
+
+
+class TestCLIUX:
+    def test_version(self, capsys):
+        with pytest.raises(SystemExit) as exc:
+            main(["--version"])
+        assert exc.value.code == 0
+        assert capsys.readouterr().out.strip() == "plumbcode 1.0.0"
+
+    def test_timeline_text_and_json(self, git_workspace: Path, capsys):
+        base = ["--workspace", str(git_workspace)]
+        main(base + ["init"])
+        main(base + ["start", "--goal", "Timeline test", "--plan", "Step A"])
+        main(base + ["handover", "--reason", "quota closed", "--cooldown", "120"])
+        capsys.readouterr()
+        assert main(base + ["--no-color", "timeline"]) == 0
+        out = capsys.readouterr().out
+        assert "quota closed" in out and "codex" in out
+        assert "\x1b[" not in out
+        assert main(base + ["timeline", "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert len(payload["handover_history"]) == 1
+
+    @pytest.mark.parametrize("command", ["timeline", "status", "run"])
+    def test_missing_session_fails(self, git_workspace: Path, command: str):
+        assert main(["--workspace", str(git_workspace), command]) == 1
+
+    def test_status_and_providers_render(self, git_workspace: Path, capsys):
+        base = ["--workspace", str(git_workspace), "--no-color"]
+        main(base + ["init"])
+        main(base + ["start", "--goal", "Panel test"])
+        capsys.readouterr()
+        assert main(base + ["status"]) == 0
+        assert "Panel test" in capsys.readouterr().out
+        assert main(base + ["providers"]) == 0
+        out = capsys.readouterr().out
+        assert "Order" in out and "--check" in out
+
+    def test_run_uses_router_adapters(
+        self, git_workspace: Path, monkeypatch, capsys
+    ):
+        calls: list[str] = []
+        _fake_adapters(monkeypatch, calls)
+        base = ["--workspace", str(git_workspace)]
+        main(base + ["init"])
+        main(base + ["start", "--goal", "Run it"])
+        capsys.readouterr()
+        assert main(base + ["run", "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert calls == ["claude-code"]
+        assert payload["checkpoint"]["status"] == "completed"
+
+    def test_run_never_sends_work_to_cloud_in_local_only(
+        self, git_workspace: Path, monkeypatch, capsys
+    ):
+        calls: list[str] = []
+        _fake_adapters(monkeypatch, calls)
+        base = ["--workspace", str(git_workspace)]
+        main(base + ["init"])
+        main(base + ["start", "--goal", "Private", "--provider", "claude-code"])
+        main(base + ["config", "--local-only", "true"])
+        assert main(base + ["run"]) == 0
+        assert calls == ["ollama"]
+
+    def test_run_does_not_execute_paused_session(
+        self, git_workspace: Path, monkeypatch, capsys
+    ):
+        calls: list[str] = []
+        _fake_adapters(monkeypatch, calls)
+        base = ["--workspace", str(git_workspace)]
+        main(base + ["init"])
+        main(base + ["start", "--goal", "Interrupted"])
+        store = CheckpointStore(git_workspace)
+        checkpoint = store.load()
+        checkpoint.status = "paused"
+        checkpoint.pause_reason = "interrupted"
+        store.save(checkpoint)
+        assert main(base + ["run"]) == 1
+        assert calls == []
+        assert "nothing was executed" in capsys.readouterr().err
+
+    def test_demo_transcript(self, capsys):
+        assert main(["--no-color", "demo"]) == 0
+        out = capsys.readouterr().out
+        assert "Handover timeline" in out
+        assert "claude-code" in out and "codex" in out
+        assert "[COMPLETED]" in out
+
+    def test_module_entry_point_with_cp1252_pipe(self, git_workspace: Path):
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+        base = [sys.executable, "-m", "plumbcode", "--workspace", str(git_workspace)]
+        for command in (
+            ["start", "--goal", "Unencodable goal 漢字"],
+            ["providers"],
+            ["status"],
+            ["timeline"],
+        ):
+            done = subprocess.run(base + command, env=env, capture_output=True)
+            assert done.returncode == 0, done.stderr.decode(errors="replace")

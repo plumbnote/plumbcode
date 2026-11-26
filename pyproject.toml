@@ -4,8 +4,43 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plumbcode"
-version = "0.1.0"
+version = "1.0.0"
+description = "Multi-provider AI coding handover CLI for a shared Git workspace."
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
+authors = [
+    { name = "Plumbnote Contributors" },
+]
+keywords = [
+    "ai-coding",
+    "coding-agent",
+    "multi-provider",
+    "agent-handoff",
+    "claude-code",
+    "openai-codex",
+    "kimi-code",
+    "opencode",
+    "ollama",
+    "cli",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Build Tools",
+]
+
+[project.urls]
+Homepage = "https://github.com/stepan4002/plumbcode"
+Repository = "https://github.com/stepan4002/plumbcode"
+Issues = "https://github.com/stepan4002/plumbcode/issues"
 
 [project.scripts]
 plumbcode = "plumbcode.cli:main"
@@ -15,3 +50,6 @@ dev = ["pytest>=7"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
