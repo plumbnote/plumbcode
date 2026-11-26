@@ -39,7 +39,7 @@ class TestLoadSaveConfig:
             assert Path(path).exists()
 
             loaded = load_config(workspace)
-            assert loaded.provider_order == ["claude-code", "codex", "kimi-code", "ollama"]
+            assert loaded.provider_order == ["claude-code", "codex", "kimi-code", "opencode", "ollama"]
             # ollama should have local=True and model="qwen2.5-coder:14b"
             assert loaded.providers["ollama"].local is True
             assert loaded.providers["ollama"].model == "qwen2.5-coder:14b"
@@ -60,30 +60,34 @@ class TestLoadSaveConfig:
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = Path(tmpdir)
             loaded = load_config(workspace)
-            assert loaded.provider_order == ["claude-code", "codex", "kimi-code", "ollama"]
+            assert loaded.provider_order == ["claude-code", "codex", "kimi-code", "opencode", "ollama"]
 
 
 # ── ProviderAdapter base & concrete adapters ────────────────────────────────
 
 
 class TestProviderAdapters:
-    def test_claude_code_available(self):
+    def test_claude_code_available(self, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/claude" if cmd == "claude" else None)
         adapter = ClaudeCodeAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
         assert reason == ""
 
-    def test_codex_available(self):
+    def test_codex_available(self, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/codex" if cmd == "codex" else None)
         adapter = CodexAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
 
-    def test_kimi_code_available(self):
+    def test_kimi_code_available(self, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/kimi" if cmd == "kimi" else None)
         adapter = KimiCodeAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
 
-    def test_ollama_not_available_without_server(self):
+    def test_ollama_not_available_without_server(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:1")
         adapter = OllamaAdapter()
         ok, reason = adapter.check_available()
         assert ok is False
@@ -254,17 +258,16 @@ class TestListStatuses:
     def test_list_statuses_basic(self):
         router = ProviderRouter(Path("."))
         statuses = router.list_statuses()
-        assert len(statuses) == 4
+        assert len(statuses) == 5
         assert statuses[0]["name"] == "claude-code"
 
-    def test_list_statuses_with_availability(self):
+    def test_list_statuses_with_availability(self, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda cmd: f"/usr/bin/{cmd}")
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = Path(tmpdir)
             router = ProviderRouter(workspace)
-            # Without actual availability check (default adapters return True except ollama)
             statuses = router.list_statuses(check_availability=True)
-            assert len(statuses) == 4
-            # claude-code should be available
+            assert len(statuses) == 5
             claude = next(s for s in statuses if s["name"] == "claude-code")
             assert claude["is_available"] is True
 

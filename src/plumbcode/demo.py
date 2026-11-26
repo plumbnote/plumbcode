@@ -10,7 +10,8 @@ from pathlib import Path
 
 from plumbcode.engine import SessionEngine
 from plumbcode.models import Checkpoint, CommandOutcome, ProjectConfig, ProviderResult
-from plumbcode.providers import ProviderAdapter, ProviderRouter, load_config, save_config
+from plumbcode.providers import ProviderAdapter, ProviderRouter, save_config
+from plumbcode.ui import render_handover_timeline, supports_color
 
 CSV_READER_SOURCE = r'''\
 """Minimal CSV parser used by the handover demo."""
@@ -161,7 +162,8 @@ def _run_pytest(workspace_dir: Path, args: list[str]) -> CommandOutcome:
                 summary = line.strip()
                 break
     return CommandOutcome(
-        command=" ".join(cmd),
+        # Record a portable command, not this machine's interpreter path.
+        command=" ".join(["python", *cmd[1:]]),
         exit_code=completed.returncode,
         status=status,
         summary=summary,
@@ -275,31 +277,10 @@ class SimulatedOllamaAdapter(SimulatedCodexAdapter):
     is_local = True
 
 
-def _print_transcript(event_log: list[dict], checkpoint: Checkpoint) -> None:
-    print("=" * 60)
-    print("PlumbCode handover demo — CSV EOF regression")
-    print("=" * 60)
-    for idx, entry in enumerate(event_log, start=1):
-        if entry.get("event") == "handover":
-            print(
-                f"\n[Handover {idx}] {entry.get('from')} → {entry.get('to')}: "
-                f"{entry.get('reason')}"
-            )
-            continue
-        print(
-            f"\n[Step {idx}] Provider: {entry.get('provider')} — "
-            f"{entry.get('status')}"
-        )
-        if entry.get("summary"):
-            print(f"  Summary: {entry['summary']}")
-        if entry.get("next_action"):
-            print(f"  Next action: {entry['next_action']}")
-    print("\n" + "-" * 60)
-    print(f"Final session status: {checkpoint.status}")
-    print(f"Active provider: {checkpoint.active_provider}")
-    if checkpoint.next_action:
-        print(f"Next action: {checkpoint.next_action}")
-    print("=" * 60)
+def _print_transcript(checkpoint: Checkpoint, use_color: bool = False) -> None:
+    print("PlumbCode handover demo — CSV EOF regression (simulated providers)")
+    print()
+    print(render_handover_timeline(checkpoint, use_color=use_color))
 
 
 def run_demo(
@@ -307,6 +288,7 @@ def run_demo(
     keep: bool = False,
     local_only: bool = False,
     as_json: bool = False,
+    use_color: bool | None = None,
 ) -> dict:
     """Run the reproducible CSV parser handover demonstration."""
     owns_temp = demo_dir is None
@@ -372,7 +354,10 @@ def run_demo(
         if as_json:
             print(json.dumps(summary, indent=2))
         else:
-            _print_transcript(event_log, checkpoint)
+            _print_transcript(
+                checkpoint,
+                use_color=supports_color() if use_color is None else use_color,
+            )
 
         return summary
     finally:

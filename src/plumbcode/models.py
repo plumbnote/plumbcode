@@ -72,6 +72,8 @@ class ProviderConfig:
     command: str = ""
     model: str | None = None
     capabilities: list[str] = field(default_factory=lambda: ["code", "edit", "test"])
+    timeout_seconds: int = 300
+    extra_args: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -91,12 +93,35 @@ class ProjectConfig:
     @classmethod
     def default(cls) -> ProjectConfig:
         return cls(
-            provider_order=["claude-code", "codex", "kimi-code", "ollama"],
+            provider_order=["claude-code", "codex", "kimi-code", "opencode", "ollama"],
             providers={
-                "claude-code": ProviderConfig(name="claude-code", display_name="Claude Code"),
-                "codex": ProviderConfig(name="codex", display_name="Codex"),
-                "kimi-code": ProviderConfig(name="kimi-code", display_name="Kimi Code"),
-                "ollama": ProviderConfig(name="ollama", display_name="Ollama", local=True, model="qwen2.5-coder:14b"),
+                "claude-code": ProviderConfig(
+                    name="claude-code",
+                    display_name="Claude Code",
+                    command="claude",
+                ),
+                "codex": ProviderConfig(
+                    name="codex",
+                    display_name="Codex",
+                    command="codex",
+                ),
+                "kimi-code": ProviderConfig(
+                    name="kimi-code",
+                    display_name="Kimi Code",
+                    command="kimi",
+                ),
+                "opencode": ProviderConfig(
+                    name="opencode",
+                    display_name="OpenCode",
+                    command="opencode",
+                ),
+                "ollama": ProviderConfig(
+                    name="ollama",
+                    display_name="Ollama",
+                    local=True,
+                    command="ollama",
+                    model="qwen2.5-coder:14b",
+                ),
             },
         )
 
@@ -212,6 +237,8 @@ ProviderConfig.from_dict = classmethod(lambda cls, data: cls(
     command=data.get("command", ""),
     model=data.get("model"),
     capabilities=data.get("capabilities", ["code", "edit", "test"]),
+    timeout_seconds=data.get("timeout_seconds", 300),
+    extra_args=data.get("extra_args", []),
 ))
 
 def _provider_state_to_dict(self) -> dict:

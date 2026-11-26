@@ -1,0 +1,346 @@
+"""Terminal rendering for the PlumbCode CLI (standard library only)."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+from plumbcode.models import Checkpoint
+
+_RESET = "\033[0m"
+_BOLD = "\033[1m"
+_DIM = "\033[2m"
+_GREEN = "\033[32m"
+_YELLOW = "\033[33m"
+_RED = "\033[31m"
+_CYAN = "\033[36m"
+
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+# Decorative glyphs and their ASCII stand-ins for legacy console encodings.
+_ASCII_GLYPHS = {
+    "│": "|",
+    "─": "-",
+    "┼": "+",
+    "├": "|",
+    "└": "`",
+    "►": ">",
+    "→": "->",
+    "✓": "+",
+    "✗": "x",
+    "○": "o",
+    "●": "*",
+    "█": "#",
+    "░": ".",
+    "·": ".",
+    "—": "-",
+}
+
+_BADGE_TONES = {
+    "READY": _GREEN,
+    "ACTIVE": _GREEN,
+    "COMPLETED": _GREEN,
+    "PASSED": _GREEN,
+    "COOLDOWN": _YELLOW,
+    "PAUSED": _YELLOW,
+    "INTERRUPTED": _YELLOW,
+    "UNAVAILABLE": _RED,
+    "FAILED": _RED,
+    "ERROR": _RED,
+    "DISABLED": _DIM,
+}
+
+
+def supports_color(no_color: bool = False) -> bool:
+    """Return whether ANSI styling should be applied to stdout."""
+    if no_color or os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    if os.environ.get("TERM") == "dumb":
+        return False
+    try:
+        if not sys.stdout.isatty():
+            return False
+    except (AttributeError, ValueError):
+        return False
+    return _enable_windows_ansi()
+
+
+def _enable_windows_ansi() -> bool:
+    """Turn on ANSI processing in the Windows console; True when usable."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            # Not a classic console (e.g. mintty); the terminal handles ANSI.
+            return True
+        return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))
+    except (AttributeError, OSError):
+        return False
+
+
+def _finalize(lines: list[str]) -> str:
+    """Join lines, downgrading glyphs that stdout cannot encode."""
+    text = "\n".join(lines)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        "".join(_ASCII_GLYPHS).encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        for glyph, replacement in _ASCII_GLYPHS.items():
+            text = text.replace(glyph, replacement)
+    return text
+
+
+def _clean(value: object, limit: int | None = None) -> str:
+    """Flatten untrusted text to one line with no terminal control sequences."""
+    text = _ANSI_RE.sub("", str(value))
+    text = _CONTROL_RE.sub(" ", text).strip()
+    if limit is not None and len(text) > limit:
+        text = text[: limit - 3] + "..."
+    return text
+
+
+def _style(text: str, *codes: str, use_color: bool) -> str:
+    if not use_color or not codes:
+        return text
+    return "".join(codes) + text + _RESET
+
+
+def _badge(label: str, use_color: bool) -> str:
+    text = _clean(label or "unknown").upper()
+    return _style(f"[{text}]", _BADGE_TONES.get(text, _CYAN), _BOLD, use_color=use_color)
+
+
+def _visible_len(text: str) -> int:
+    return len(_ANSI_RE.sub("", text))
+
+
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - _visible_len(text))
+
+
+def render_table(
+    headers: list[str],
+    rows: list[list[str]],
+    title: str | None = None,
+    use_color: bool = False,
+) -> str:
+    """Render an aligned table; ANSI codes in cells do not affect alignment."""
+    if not headers:
+        return title or ""
+
+    def cell_text(cell: str) -> str:
+        text = str(cell)
+        if not use_color:
+            text = _ANSI_RE.sub("", text)
+        return text.replace("\r", " ").replace("\n", " ")
+
+    body = [
+        [cell_text(row[i]) if i < len(row) else "" for i in range(len(headers))]
+        for row in rows
+    ]
+    widths = [
+        max([_visible_len(header)] + [_visible_len(row[i]) for row in body])
+        for i, header in enumerate(headers)
+    ]
+
+    def join(cells: list[str]) -> str:
+        return " │ ".join(_pad(c, widths[i]) for i, c in enumerate(cells)).rstrip()
+
+    lines: list[str] = []
+    if title:
+        lines.append(_style(title, _BOLD, _CYAN, use_color=use_color))
+    lines.append(join([_style(h, _BOLD, use_color=use_color) for h in headers]))
+    lines.append("─┼─".join("─" * width for width in widths))
+    lines.extend(join(row) for row in body)
+    if not body:
+        lines.append(_style("(no rows)", _DIM, use_color=use_color))
+    return _finalize(lines)
+
+
+def _format_duration(seconds: int) -> str:
+    minutes, secs = divmod(max(0, seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
+def _provider_status(row: dict, local_only: bool) -> str:
+    if not row.get("enabled", True) or (local_only and not row.get("is_local")):
+        return "DISABLED"
+    if row.get("is_cooling_down"):
+        return "COOLDOWN"
+    if not row.get("is_available", True):
+        return "UNAVAILABLE"
+    return "READY"
+
+
+def render_providers_table(
+    statuses: list[dict],
+    local_only: bool = False,
+    use_color: bool = False,
+) -> str:
+    """Render provider routing status in fallback order."""
+    title = "PlumbCode providers"
+    if local_only:
+        title += " (local-only: cloud providers are blocked)"
+
+    rows: list[list[str]] = []
+    for order, row in enumerate(statuses, start=1):
+        cooldown = "—"
+        if row.get("is_cooling_down"):
+            cooldown = _format_duration(int(row.get("seconds_until_available") or 0))
+        rows.append(
+            [
+                str(order),
+                _clean(row.get("name") or row.get("display_name") or "?"),
+                "Local" if row.get("is_local") else "Cloud",
+                _badge(_provider_status(row, local_only), use_color),
+                cooldown,
+                _clean(", ".join(row.get("capabilities") or [])),
+            ]
+        )
+
+    return render_table(
+        ["Order", "Provider", "Type", "Status", "Cooldown", "Capabilities"],
+        rows,
+        title=title,
+        use_color=use_color,
+    )
+
+
+def _progress_bar(completed: int, total: int, use_color: bool, width: int = 24) -> str:
+    if total <= 0:
+        return f"{'·' * width} no plan steps"
+    filled = width * completed // total
+    bar = "█" * filled + "░" * (width - filled)
+    tone = _GREEN if completed == total else _CYAN
+    return f"{_style(bar, tone, use_color=use_color)} {completed}/{total}"
+
+
+def render_status_panel(checkpoint: Checkpoint, use_color: bool = False) -> str:
+    """Structured session summary for ``plumbcode status``."""
+
+    def heading(text: str) -> str:
+        return _style(text, _BOLD, _CYAN, use_color=use_color)
+
+    lines = [
+        heading("Session"),
+        f"  ID:        {_clean(checkpoint.session_id)}",
+        f"  Status:    {_badge(checkpoint.status, use_color)}",
+        f"  Provider:  {_clean(checkpoint.active_provider or '(none)')}",
+        f"  Handovers: {len(checkpoint.handover_history)}",
+    ]
+    if checkpoint.pause_reason:
+        lines.append(f"  Reason:    {_clean(checkpoint.pause_reason, 160)}")
+
+    lines += ["", heading("Goal"), f"  {_clean(checkpoint.goal)}"]
+
+    total = len(checkpoint.plan)
+    completed = sum(1 for step in checkpoint.plan if step.status == "completed")
+    lines += ["", heading("Plan"), f"  {_progress_bar(completed, total, use_color)}"]
+    marks = {"completed": "✓", "failed": "✗"}
+    for step in checkpoint.plan:
+        lines.append(
+            f"  {marks.get(step.status, '○')} [{_clean(step.id)}] "
+            f"{_clean(step.description)} ({_clean(step.status)})"
+        )
+
+    snapshot = checkpoint.workspace
+    changed = set(snapshot.changed_files) | set(snapshot.untracked_files)
+    lines += [
+        "",
+        heading("Workspace"),
+        f"  Branch:        {_clean(snapshot.branch or '(unknown)')}",
+        f"  Changed files: {len(changed)}",
+        "",
+        heading("Next action"),
+        f"  {_clean(checkpoint.next_action or '(none)')}",
+    ]
+    return _finalize(lines)
+
+
+def _parse_time(timestamp: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _short_time(timestamp: str) -> str:
+    parsed = _parse_time(timestamp)
+    if parsed is None:
+        return _clean(timestamp, 19) or "—"
+    return parsed.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) -> str:
+    """Chronological view of handovers and command evidence for one session."""
+    history = checkpoint.handover_history
+    initial = history[0].from_provider if history else checkpoint.active_provider
+
+    lines = [
+        _style("Handover timeline", _BOLD, _CYAN, use_color=use_color),
+        f"Session {_clean(checkpoint.session_id)}",
+        f"Goal: {_clean(checkpoint.goal, 100)}",
+        "",
+        "  ● Start ─► "
+        + _style(_clean(initial or "(none)"), _BOLD, use_color=use_color),
+    ]
+
+    # (timestamp, rendered lines); entries without a readable time sort last.
+    latest = datetime.max.replace(tzinfo=timezone.utc)
+    entries: list[tuple[datetime, list[str]]] = []
+
+    for outcome in checkpoint.command_outcomes:
+        rendered = [
+            f"  ├─ [{_short_time(outcome.timestamp)}] "
+            f"{_badge(outcome.status, use_color)} {_clean(outcome.command, 72)}"
+        ]
+        if outcome.summary:
+            rendered.append(f"  │    {_clean(outcome.summary, 160)}")
+        entries.append((_parse_time(outcome.timestamp) or latest, rendered))
+
+    for event in history:
+        arrow = (
+            f"{_clean(event.from_provider or '(none)')} → "
+            f"{_clean(event.to_provider or 'paused')}"
+        )
+        rendered = [
+            f"  ├─ [{_short_time(event.timestamp)}] Handover "
+            + _style(arrow, _YELLOW, _BOLD, use_color=use_color),
+            f"  │    Reason: {_clean(event.reason or 'handover', 160)}",
+        ]
+        if event.cooldown_seconds:
+            rendered.append(
+                f"  │    Cooldown: {_format_duration(event.cooldown_seconds)}"
+            )
+        entries.append((_parse_time(event.timestamp) or latest, rendered))
+
+    for _, rendered in sorted(entries, key=lambda entry: entry[0]):
+        lines.extend(rendered)
+
+    lines.append(
+        f"  └─ Current: {_badge(checkpoint.status, use_color)} "
+        f"@ {_clean(checkpoint.active_provider or '(none)')}"
+    )
+    if checkpoint.pause_reason:
+        lines.append(f"       Reason: {_clean(checkpoint.pause_reason, 160)}")
+    if checkpoint.next_action and checkpoint.status != "completed":
+        lines.append(f"       Next:   {_clean(checkpoint.next_action, 160)}")
+    return _finalize(lines)

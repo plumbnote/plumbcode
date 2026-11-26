@@ -7,24 +7,45 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from plumbcode import __version__
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.engine import SessionEngine
 from plumbcode.models import CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config
+from plumbcode.ui import (
+    render_handover_timeline,
+    render_providers_table,
+    render_status_panel,
+    supports_color,
+)
+from plumbcode.wizard import run_init_wizard
 
 
 def _workspace(value: str) -> Path:
     return Path(value).resolve()
 
 
+def _use_color(args: argparse.Namespace) -> bool:
+    return supports_color(no_color=getattr(args, "no_color", False))
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
-    if load_config(workspace).provider_order and not args.force:
+    if args.wizard:
+        if args.order or args.local_only:
+            print("--wizard asks for these settings; drop --order/--local-only.")
+            return 1
         existing = workspace / ".plumbcode" / "config.json"
-        if existing.exists():
+        if existing.exists() and not args.force:
             print(f"PlumbCode config already exists at {existing} (use --force to replace).")
             return 1
+        return _cmd_wizard(args)
+
+    existing = workspace / ".plumbcode" / "config.json"
+    if existing.exists() and not args.force:
+        print(f"PlumbCode config already exists at {existing} (use --force to replace).")
+        return 1
 
     config = ProjectConfig.default()
     if args.order:
@@ -40,6 +61,25 @@ def _cmd_init(args: argparse.Namespace) -> int:
             config.provider_order = ["ollama"]
     path = save_config(workspace, config)
     print(f"Initialized PlumbCode at {path}")
+    return 0
+
+
+def _cmd_wizard(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    providers_path = (
+        Path(args.plumbcenter_file).expanduser() if args.plumbcenter_file else None
+    )
+    try:
+        run_init_wizard(
+            workspace,
+            providers_json=providers_path,
+            non_interactive=args.non_interactive,
+            use_color=_use_color(args),
+        )
+    except (EOFError, KeyboardInterrupt):
+        print()
+        print("Setup cancelled; configuration not saved (try --non-interactive).")
+        return 1
     return 0
 
 
@@ -99,15 +139,15 @@ def _cmd_providers(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(statuses, indent=2))
     else:
-        for row in statuses:
-            avail = "available" if row["is_available"] else "unavailable"
-            cool = (
-                f" (cooldown {row['seconds_until_available']}s)"
-                if row["is_cooling_down"]
-                else ""
+        print(
+            render_providers_table(
+                statuses,
+                local_only=router.config.local_only,
+                use_color=_use_color(args),
             )
-            local = " [local]" if row["is_local"] else ""
-            print(f"{row['name']}: {avail}{cool}{local}")
+        )
+        if not args.check:
+            print("Availability not probed; add --check to test CLIs and Ollama.")
     return 0
 
 
@@ -154,9 +194,11 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
         changed = True
     if args.next_action:
         checkpoint.next_action = args.next_action
+        store.save(checkpoint)
         changed = True
     if args.decision:
         checkpoint.decisions.append(args.decision)
+        store.save(checkpoint)
         changed = True
     if args.record_cmd:
         cmd, exit_code, status, summary = args.record_cmd
@@ -201,15 +243,30 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        print(f"Session: {payload['session_id']}")
-        print(f"Status: {payload['status']}")
-        print(f"Provider: {payload['active_provider']}")
-        print(
-            f"Plan: {payload['plan_completed']}/{payload['plan_total']} steps, "
-            f"{payload['handovers']} handover(s)"
-        )
-        if payload["next_action"]:
-            print(f"Next: {payload['next_action']}")
+        print(render_status_panel(checkpoint, use_color=_use_color(args)))
+    return 0
+
+
+def _cmd_timeline(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    store = CheckpointStore(workspace)
+    try:
+        checkpoint = store.load(args.session)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    if args.json:
+        payload = {
+            "session_id": checkpoint.session_id,
+            "status": checkpoint.status,
+            "active_provider": checkpoint.active_provider,
+            "handover_history": [e.to_dict() for e in checkpoint.handover_history],
+            "command_outcomes": [c.to_dict() for c in checkpoint.command_outcomes],
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        print(render_handover_timeline(checkpoint, use_color=_use_color(args)))
     return 0
 
 
@@ -244,6 +301,39 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     return 0 if provider else 1
 
 
+def _cmd_run(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    router = ProviderRouter(workspace)
+    engine = SessionEngine(workspace, router=router)
+    try:
+        checkpoint = engine.store.load(args.session)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    # run_with_handover trusts the stored provider, so re-check eligibility here:
+    # local-only mode, enabled flags, or cooldowns may have changed since.
+    if checkpoint.status == "active":
+        checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
+
+    if checkpoint.status != "active":
+        hint = f"Session is {checkpoint.status}; nothing was executed."
+        if checkpoint.status == "paused":
+            hint += " Verify the workspace, then use `plumbcode resume`."
+        print(hint, file=sys.stderr)
+
+    final_cp, event_log = engine.run_with_handover(
+        checkpoint,
+        router.get_adapters(),
+        max_handovers=args.max_handovers,
+    )
+    if args.json:
+        print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
+    else:
+        print(render_handover_timeline(final_cp, use_color=_use_color(args)))
+    return 0 if final_cp.status == "completed" else 1
+
+
 def _cmd_demo(args: argparse.Namespace) -> int:
     demo_dir = Path(args.dir).resolve() if args.dir else None
     summary = run_demo(
@@ -251,6 +341,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         keep=args.keep,
         local_only=args.local_only,
         as_json=args.json,
+        use_color=_use_color(args),
     )
     return 0 if summary.get("status") == "completed" else 1
 
@@ -267,9 +358,19 @@ def build_parser() -> argparse.ArgumentParser:
         description="Multi-provider AI coding handover for a shared Git workspace.",
     )
     parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+    parser.add_argument(
         "--workspace",
         default=".",
         help="Git workspace directory (default: current directory)",
+    )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="Disable ANSI color output",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -277,7 +378,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--order", help="Comma-separated provider order")
     p_init.add_argument("--local-only", action="store_true")
     p_init.add_argument("--force", action="store_true")
+    p_init.add_argument("--wizard", action="store_true", help="Launch interactive setup wizard")
+    p_init.add_argument("--plumbcenter-file", metavar="PATH", help="Path to PlumbCenter providers.json")
+    p_init.add_argument("--non-interactive", action="store_true", help="Accept wizard defaults without prompting")
     p_init.set_defaults(func=_cmd_init)
+
+    p_wizard = sub.add_parser("wizard", help="Interactive setup wizard (reads ~/.plumbnote/providers.json)")
+    p_wizard.add_argument("--plumbcenter-file", metavar="PATH", help="Path to PlumbCenter providers.json")
+    p_wizard.add_argument("--non-interactive", action="store_true", help="Accept defaults without prompting")
+    p_wizard.set_defaults(func=_cmd_wizard)
 
     p_config = sub.add_parser("config", help="View or update project configuration")
     p_config.add_argument("--show", action="store_true")
@@ -294,7 +403,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_config.set_defaults(func=_cmd_config)
 
     p_providers = sub.add_parser("providers", help="List provider routing status")
-    p_providers.add_argument("--check", action="store_true", help="Probe availability")
+    p_providers.add_argument("--check", action="store_true", help="Probe CLI/server availability")
     p_providers.add_argument("--json", action="store_true")
     p_providers.set_defaults(func=_cmd_providers)
 
@@ -325,6 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--json", action="store_true")
     p_status.set_defaults(func=_cmd_status)
 
+    p_timeline = sub.add_parser("timeline", help="Show visual handover timeline")
+    p_timeline.add_argument("--session", metavar="ID")
+    p_timeline.add_argument("--json", action="store_true")
+    p_timeline.set_defaults(func=_cmd_timeline)
+
     p_handover = sub.add_parser("handover", help="Hand session to the next provider")
     p_handover.add_argument("--session", metavar="ID")
     p_handover.add_argument("--reason", default="usage limit reached")
@@ -337,6 +451,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_resume.add_argument("--provider", metavar="NAME")
     p_resume.set_defaults(func=_cmd_resume)
 
+    p_run = sub.add_parser("run", help="Run active session with automatic provider handover")
+    p_run.add_argument("--session", metavar="ID")
+    p_run.add_argument("--max-handovers", type=int, default=4)
+    p_run.add_argument("--json", action="store_true")
+    p_run.set_defaults(func=_cmd_run)
+
     p_demo = sub.add_parser("demo", help="Run the reproducible handover demo")
     p_demo.add_argument("--dir", metavar="PATH")
     p_demo.add_argument("--keep", action="store_true")
@@ -347,10 +467,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _tolerate_unencodable_output() -> None:
+    """Never crash on a legacy console code page (e.g. cp1252 pipes on Windows)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _tolerate_unencodable_output()
     parser = build_parser()
     args = parser.parse_args(argv)
     workspace = _workspace(args.workspace)
-    if args.command in ("init", "start", "checkpoint", "handover", "resume", "config"):
+    if args.command in ("init", "wizard", "start", "checkpoint", "handover", "resume", "config", "run"):
         _ensure_git_repo(workspace)
     return int(args.func(args))

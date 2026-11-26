@@ -2,9 +2,11 @@
 
 # PlumbCode
 
-PlumbCode is a command-line tool for coding with several AI subscriptions in one Git workspace. Choose an order for Claude Code, OpenAI Codex, Kimi Code, and a local Ollama model. When the active provider reaches its usage limit, the next eligible provider picks up the same task with the edits, test results, and next step already recorded.
+**Multi-provider AI coding handover CLI for a shared Git workspace.**
 
-**Project status · Working MVP.** Install the CLI, configure provider order in your repo, and run a reproducible handover demo that switches providers mid-task in a real Git working tree.
+Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode**, and a local **Ollama** model. When the active provider hits a usage or rate limit, PlumbCode places it on cooldown, captures an atomic checkpoint (goal, plan, git diff, changed files, and test evidence), and hands the session to the next eligible provider in the same Git working tree.
+
+**Project status · Production 1.0.0 CLI.** Zero third-party runtime dependencies, real subprocess provider adapters, structured quota/rate-limit signal detection, interactive setup wizard with PlumbCenter integration, and a reproducible end-to-end handover demo.
 
 ![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](assets/handover.gif)
 
@@ -12,9 +14,9 @@ PlumbCode is a command-line tool for coding with several AI subscriptions in one
 
 Imagine you ask Claude Code to fix a parser that drops the last row of a CSV file. It writes a regression test and reproduces the bug. Then its usage window closes before it can edit the parser.
 
-1. **Record progress while the agent works.** PlumbCode keeps a local checkpoint after meaningful edits and tool results. By the time the limit arrives, the failing test and the current diff are already available.
-2. **Choose the next eligible provider.** PlumbCode follows your project's fallback order, skips providers still cooling down, and checks that the next one can perform the remaining work. Several providers can be connected at once. One agent at a time owns edits in the shared workspace.
-3. **Resume at the first unfinished step.** Codex reads the checkpoint, inspects the working tree, and opens the parser. If an interrupted command has an unknown result, it checks what happened before retrying. When every provider is unavailable, the session pauses with its checkpoint intact.
+1. **Record progress while the agent works.** PlumbCode writes atomic local checkpoints after meaningful edits and command outcomes. By the time the limit arrives, the failing test and current git diff are already captured.
+2. **Choose the next eligible provider.** PlumbCode follows your project's fallback order, skips disabled or cooling-down providers, enforces `local_only` rules when enabled, and checks required capabilities.
+3. **Resume at the first unfinished step.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the structured handover brief, inspects the working tree, verifies any interrupted commands before retrying, and finishes the fix. If every provider is unavailable, the session pauses cleanly with its checkpoint intact.
 
 ### Example handover
 
@@ -26,81 +28,121 @@ Imagine you ask Claude Code to fix a parser that drops the last row of a CSV fil
 | Decision and open question | Preserve the public parser signature. Check whether the EOF path flushes the pending row. |
 | Next action | Inspect `src/csv_reader.py`, fix the EOF path, then run the regression and full parser suite. |
 
-The checkpoint contains project facts the next agent can verify. Credentials stay with the provider client. Each project controls which providers may receive its code and handover notes, including the option to keep a task entirely local.
-
 ## Quickstart
 
 ```bash
-git clone <this-repository>
+git clone https://github.com/stepan4002/plumbcode.git
 cd plumbcode
 pip install -e ".[dev]"
-plumbcode init
-plumbcode demo
+
+plumbcode --version
+plumbcode wizard          # interactive setup (reads ~/.plumbnote/providers.json if present)
+plumbcode demo            # run the reproducible CSV EOF quota-handover demo
 ```
 
-Use `plumbcode demo --json` for machine-readable output, or `--keep --dir /path/to/dir` to inspect the demo repository after the run.
+The demo uses **simulated providers** (no accounts or API calls); the Git repository and `pytest` runs are real.
 
-## Reproducible handover demo
+Use `plumbcode demo --json` for machine-readable output, `--local-only` to route strictly to local Ollama, or `--keep --dir /path/to/dir` to inspect the generated demo repository afterward.
 
-The `plumbcode demo` command builds a temporary Git repo on branch `fix/csv-eof` with a deliberately buggy CSV parser, runs a simulated Claude Code session that adds a failing regression test and hits a quota limit, then hands over to Codex (or Ollama in `--local-only` mode) to fix the parser and pass pytest—all using the real checkpoint store, router cooldowns, and subprocess test execution.
+## Interactive wizard
+
+```bash
+plumbcode wizard                       # or: plumbcode init --wizard
+plumbcode wizard --non-interactive     # accept the defaults, for scripts
+```
+
+The wizard asks for local-only mode, the provider fallback order, a default cooldown (900 seconds unless you have changed it), and the Ollama model, then saves `.plumbcode/config.json` and prints the provider table. Run it again at any time: it starts from your existing config, and a blank answer keeps the current value. `init --wizard` refuses to touch an existing config unless you add `--force`.
+
+## PlumbCenter integration (`~/.plumbnote/providers.json`)
+
+If you use **PlumbCenter**, `plumbcode wizard` (or `plumbcode init --wizard`) automatically reads `~/.plumbnote/providers.json` to detect your configured providers (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Z.ai, Ollama, Kilo) and recommend an optimal PlumbCode fallback order and local Ollama model. Use `--plumbcenter-file PATH` to read a different file.
+
+| PlumbCenter provider | PlumbCode provider |
+| --- | --- |
+| `anthropic` | `claude-code` |
+| `openai` | `codex` |
+| `openrouter`, `groq`, `google` / `gemini`, `zai` / `z.ai`, `kilo` | `opencode` |
+| `ollama` (with its model, if listed) | `ollama` |
+
+The file may be `{"providers": {...}}`, `{"providers": [...]}`, a bare list, or a bare mapping. Secrets stay in your OS keyring / Windows DPAPI: PlumbCode reads only names, types, enabled flags, and model names, and never copies anything else.
+
+## Terminal output
+
+`providers`, `status`, and `timeline` render plain tables and panels with no third-party dependencies. Color is used only on a terminal; `--no-color` or `NO_COLOR` turns it off, and consoles that cannot print Unicode get ASCII.
+
+```text
+$ plumbcode --no-color timeline
+Handover timeline
+Session 2026-11-25T23-48-50-083183+00-00
+Goal: Fix CSV parser dropping the final row when input has no trailing newline
+
+  ● Start ─► claude-code
+  ├─ [2026-11-26 00:48:51] [FAILED] python -m pytest -q tests/test_csv.py -k final_row
+  │    >       assert len(rows) == 2, f"expected 2 rows, got {len(rows)}"
+  ├─ [2026-11-26 00:48:52] Handover claude-code → codex
+  │    Reason: Usage window exhausted after reproducing failing test
+  │    Cooldown: 15m 0s
+  ├─ [2026-11-26 00:48:53] [PASSED] python -m pytest -q tests/test_csv.py
+  │    exit 0
+  └─ Current: [COMPLETED] @ codex
+```
+
+## Supported provider adapters
+
+| Provider | Adapter | CLI / Endpoint | Mode |
+| --- | --- | --- | --- |
+| Anthropic Claude Code | `ClaudeCodeAdapter` | `claude -p <brief>` | Cloud |
+| OpenAI Codex | `CodexAdapter` | `codex exec <brief>` | Cloud |
+| Kimi Code | `KimiCodeAdapter` | `kimi --print <brief>` | Cloud |
+| OpenCode | `OpenCodeAdapter` | `opencode run <brief>` | Cloud / Multi-API |
+| Local Ollama | `OllamaAdapter` | `ollama run <model> <brief>` + `/api/tags` probe | Local (`local_only` safe) |
+
+> **Check your CLI's permissions before relying on `plumbcode run`.** PlumbCode treats exit code 0 as completion; it does not independently verify the work. Pass any flags your CLI needs for non-interactive edits through `extra_args`. `ollama run` only prints a model response and does not edit files. The automated tests mock the provider CLIs, so verify each adapter against your installed version. **Known issue on Windows:** CLIs installed as `.cmd` shims (typical for npm installs) show as available but fail to launch with "Command not found".
+
+All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interruption handling and feed output through `plumbcode.quota.detect_quota_signal` (including automatic `retry-after` duration parsing).
 
 ## CLI command reference
 
 | Command | Purpose |
 | --- | --- |
-| `plumbcode init` | Create `.plumbcode/config.json` with default provider order |
-| `plumbcode config` | Show or update provider order, `local_only`, enable/disable, cooldowns |
-| `plumbcode providers` | List providers with cooldown and availability status |
-| `plumbcode start` | Start a session with a goal, plan steps, and acceptance criteria |
-| `plumbcode checkpoint` | Print or update checkpoints (steps, commands, decisions) |
-| `plumbcode status` | Summarize the active or latest session |
-| `plumbcode handover` | Move the session to the next eligible provider |
-| `plumbcode resume` | Resume a paused session |
-| `plumbcode demo` | Run the CSV parser handover demonstration |
+| `plumbcode init` | Create `.plumbcode/config.json` (supports `--order`, `--local-only`, `--force`, `--wizard`) |
+| `plumbcode wizard` | Interactive setup wizard with PlumbCenter `~/.plumbnote/providers.json` detection |
+| `plumbcode config` | View or update provider order, `local_only`, enable/disable, and cooldowns |
+| `plumbcode providers` | Render structured provider table with readiness, cooldowns, and `--check` live probes |
+| `plumbcode start` | Start a new session with goal, plan steps, and acceptance criteria |
+| `plumbcode checkpoint` | Inspect, render handover brief (`--brief`), or update steps, decisions, and command outcomes |
+| `plumbcode status` | Render structured session status panel with plan progress bar |
+| `plumbcode timeline` | Render visual chronological handover & command evidence timeline |
+| `plumbcode handover` | Hand the active session to the next eligible provider (or pause if none eligible) |
+| `plumbcode resume` | Resume a paused or active session at the first unfinished step |
+| `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--json`) |
+| `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
-Global flag: `--workspace PATH` (default: current directory).
+Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
 ## Multi-provider configuration
 
-Config lives at `.plumbcode/config.json`:
+Project configuration lives at `.plumbcode/config.json`:
 
-- **`provider_order`** — fallback sequence (default: `claude-code`, `codex`, `kimi-code`, `ollama`)
-- **`local_only`** — when `true`, only local providers (Ollama) are eligible
-- **Per-provider settings** — enable/disable, cooldown duration, model name (Ollama)
+- **`provider_order`** — fallback sequence (default: `claude-code`, `codex`, `kimi-code`, `opencode`, `ollama`)
+- **`local_only`** — when `true`, only local providers (`ollama`) are eligible; cloud providers are never invoked, including by `run` on a session that started on one
+- **Per-provider settings** — `enabled`, `cooldown_seconds`, `command`, `model`, `timeout_seconds`, `extra_args`, `capabilities`
 
-Cooldown state is stored in `.plumbcode/provider_state.json` after a quota or rate limit. Checkpoints are under `.plumbcode/checkpoints/`.
+Cooldown timestamps persist in `.plumbcode/provider_state.json`. Atomic session checkpoints live under `.plumbcode/checkpoints/`.
 
-## Running tests
+## Running tests & CI
 
 ```bash
 pip install -e ".[dev]"
-pytest
+pytest -v
 ```
 
-## Provider connections
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows.
 
-| Provider | Connection | Access to verify |
-| --- | --- | --- |
-| Anthropic | Hand work to the official Claude Code client under the user's existing sign-in. | An account with Claude Code access. [Claude Code authentication](https://code.claude.com/docs/en/authentication) |
-| OpenAI | Hand work to Codex signed in with ChatGPT. | A ChatGPT plan with Codex access. [Codex authentication](https://developers.openai.com/codex/auth/) |
-| Kimi | Use the official Kimi Code CLI with the user's Kimi Code account. | A membership with coding access. [Kimi Code getting started](https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started) |
-| Ollama | Connect to a downloaded model through the local Ollama server. | A model that fits the machine and supports the task's required capabilities. [Ollama local API](https://docs.ollama.com/api/introduction) |
+## License
 
-The MVP uses simulated adapters in `plumbcode demo`; production integrations will call each client's supported automation interface and detect exhausted usage from real tool output.
-
-## Roadmap
-
-- [x] **Checkpoint and resume.** Save a task, plan, changed-file inventory, and command outcomes. Restart a session and recover the first unfinished step.
-- [x] **First automatic handover.** Connect two eligible clients. Interrupt a coding task at a simulated quota limit and verify that the second client completes it in the same working tree.
-- [x] **Four-provider routing.** Configurable provider order, cooldowns, local-only projects, and pause/resume when every route is unavailable.
-- [x] **First preview release.** Setup instructions and a reproducible demo that starts with a failing test, switches providers mid-task, and finishes with a passing test.
-- [ ] **Live provider adapters.** Wire Claude Code, Codex, Kimi Code, and Ollama through each tool's real CLI/API automation.
-- [ ] **Hardening and packaging.** PyPI release, richer handover brief export, and editor integrations.
-
-## Contributing
-
-The most useful contribution is a real interruption case: which client, what had already changed, what the limit looked like, and what you needed to continue. Redact private code or account details. For MVP work, run `pytest` and `plumbcode demo` before opening a pull request.
+MIT License — see [LICENSE](LICENSE).
 
 ## Repository topics
 
-`ai-coding` · `coding-agent` · `multi-provider` · `agent-handoff` · `llm-orchestration` · `claude-code` · `openai-codex` · `kimi-code` · `ollama` · `local-llm` · `cli`
+`ai-coding` · `coding-agent` · `multi-provider` · `agent-handoff` · `llm-orchestration` · `claude-code` · `openai-codex` · `kimi-code` · `opencode` · `ollama` · `local-llm` · `cli`

@@ -186,11 +186,19 @@ class SessionEngine:
                 break
 
             provider_name = checkpoint.active_provider
-            if not provider_name:
-                checkpoint.status = "paused"
-                checkpoint.pause_reason = checkpoint.pause_reason or "No active provider"
+            if not provider_name or self._provider_eligible(provider_name) is None:
+                fallback = self._select_eligible()
+                if fallback is None:
+                    checkpoint.status = "paused"
+                    checkpoint.pause_reason = (
+                        checkpoint.pause_reason
+                        or "Active provider is ineligible (disabled, cooling down, or blocked by local-only mode)"
+                    )
+                    self.store.save(checkpoint)
+                    break
+                provider_name = fallback.name
+                checkpoint.active_provider = provider_name
                 self.store.save(checkpoint)
-                break
 
             adapter = adapters.get(provider_name)
             if adapter is None:
@@ -223,7 +231,15 @@ class SessionEngine:
                 self.store.save(checkpoint)
                 break
 
-            if result.status in ("failed", "error", "interrupted"):
+            if result.status == "interrupted":
+                checkpoint.status = "paused"
+                checkpoint.pause_reason = (
+                    result.summary or "Execution interrupted; verify command state before resuming"
+                )
+                self.store.save(checkpoint)
+                break
+
+            if result.status in ("failed", "error"):
                 checkpoint.status = "failed"
                 if result.summary:
                     checkpoint.pause_reason = result.summary

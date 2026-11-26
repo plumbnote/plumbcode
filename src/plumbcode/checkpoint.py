@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 from pathlib import Path
 
 from .models import (
@@ -63,17 +64,26 @@ class CheckpointStore:
         )
 
     def save(self, checkpoint: Checkpoint) -> Path:
-        """Save a checkpoint to disk and update latest pointer."""
+        """Atomically save a checkpoint to disk and update latest pointer."""
         checkpoint.updated_at = datetime.datetime.now(
             datetime.timezone.utc
         ).isoformat()
         path = self._path_for(checkpoint.session_id)
-        with open(path, "w", encoding="utf-8") as f:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(checkpoint.to_dict(), f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
 
-        # Update latest pointer
-        with open(self.latest_file, "w", encoding="utf-8") as f:
+        # Atomically update latest pointer
+        latest_tmp = self.latest_file.with_suffix(".txt.tmp")
+        with open(latest_tmp, "w", encoding="utf-8") as f:
             f.write(checkpoint.session_id)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(latest_tmp, self.latest_file)
 
         return path
 
