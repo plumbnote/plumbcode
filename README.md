@@ -143,6 +143,11 @@ pytest -v
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows.
 
+## Release & Changelog
+
+- See [CHANGELOG.md](CHANGELOG.md) for version history.
+- See [RELEASE.md](RELEASE.md) for the v1.0.0 release & packaging verification checklist.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).
