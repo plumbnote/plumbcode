@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import List, Set, Tuple
 
-from .checkpoint import CheckpointStore
+from .checkpoint import CheckpointStore, redact_secrets
 from .models import (
     Checkpoint,
     CommandOutcome,
@@ -140,8 +140,10 @@ class ProviderAdapter:
         return signal.detected
 
     def _outcome_to_result(self, outcome: SubprocessOutcome) -> ProviderResult:
-        combined = f"{outcome.stdout}\n{outcome.stderr}".strip()
-        cmd_str = " ".join(outcome.command)
+        safe_stdout = redact_secrets(outcome.stdout or "")
+        safe_stderr = redact_secrets(outcome.stderr or "")
+        combined = f"{safe_stdout}\n{safe_stderr}".strip()
+        cmd_str = redact_secrets(" ".join(outcome.command))
         if outcome.interrupted or outcome.timed_out:
             reason = "Provider execution timed out" if outcome.timed_out else "Provider execution interrupted"
             cmd_outcome = CommandOutcome(
@@ -149,8 +151,8 @@ class ProviderAdapter:
                 exit_code=outcome.exit_code,
                 status="interrupted",
                 summary=reason,
-                stdout_tail=outcome.stdout[-500:],
-                stderr_tail=outcome.stderr[-500:],
+                stdout_tail=safe_stdout[-500:],
+                stderr_tail=safe_stderr[-500:],
                 timestamp=_utc_now(),
             )
             return ProviderResult(
@@ -171,8 +173,8 @@ class ProviderAdapter:
                     exit_code=0,
                     status="passed",
                     summary=summary,
-                    stdout_tail=outcome.stdout[-500:],
-                    stderr_tail=outcome.stderr[-500:],
+                    stdout_tail=safe_stdout[-500:],
+                    stderr_tail=safe_stderr[-500:],
                     timestamp=_utc_now(),
                 )
                 return ProviderResult(
@@ -186,8 +188,8 @@ class ProviderAdapter:
                 exit_code=0,
                 status="passed",
                 summary=f"{self.display_name} completed successfully",
-                stdout_tail=outcome.stdout[-500:],
-                stderr_tail=outcome.stderr[-500:],
+                stdout_tail=safe_stdout[-500:],
+                stderr_tail=safe_stderr[-500:],
                 timestamp=_utc_now(),
             )
             return ProviderResult(
@@ -204,8 +206,8 @@ class ProviderAdapter:
                 exit_code=outcome.exit_code,
                 status="failed",
                 summary=signal.reason or "usage limit reached",
-                stdout_tail=outcome.stdout[-500:],
-                stderr_tail=outcome.stderr[-500:],
+                stdout_tail=safe_stdout[-500:],
+                stderr_tail=safe_stderr[-500:],
                 timestamp=_utc_now(),
             )
             return ProviderResult(
@@ -216,14 +218,14 @@ class ProviderAdapter:
                 command_outcomes=[cmd_outcome],
             )
 
-        err_summary = (outcome.stderr.strip() or outcome.stdout.strip() or f"exit code {outcome.exit_code}")[:240]
+        err_summary = (safe_stderr.strip() or safe_stdout.strip() or f"exit code {outcome.exit_code}")[:240]
         cmd_outcome = CommandOutcome(
             command=cmd_str,
             exit_code=outcome.exit_code,
             status="failed",
             summary=err_summary,
-            stdout_tail=outcome.stdout[-500:],
-            stderr_tail=outcome.stderr[-500:],
+            stdout_tail=safe_stdout[-500:],
+            stderr_tail=safe_stderr[-500:],
             timestamp=_utc_now(),
         )
         return ProviderResult(

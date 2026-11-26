@@ -375,3 +375,44 @@ class TestPR5ReviewerRegressions:
         ):
             line = render_streaming_event(ev, use_color=False)
             line.encode("cp1252")
+
+    def test_redacts_pause_reason_extra_args_and_500_char_boundary_keys(self, tmp_path: Path):
+        from plumbcode.providers import ClaudeCodeAdapter
+
+        key_pause = "sk-proj-PauseReasonLeakKey1234567890"
+        key_arg = "sk-proj-ExtraArgsLeakKey1234567890ab"
+        key_boundary = "sk-proj-BoundaryCutKey1234567890abcd"
+
+        # Place key_boundary so it straddles the 500-char tail slice boundary
+        straddling_stdout = ("A" * 100) + key_boundary + ("B" * 485)
+
+        cfg = ProjectConfig.default()
+        cfg.providers["claude-code"].extra_args = [f"--api-key={key_arg}"]
+        router = ProviderRouter(tmp_path, config=cfg)
+        engine = SessionEngine(tmp_path, router=router)
+        cp = engine.start_session(goal="Test all redaction paths", plan_steps=["Step 1"])
+
+        adapter = ClaudeCodeAdapter(cfg.providers["claude-code"])
+        with (
+            patch.object(adapter, "check_available", return_value=(True, "")),
+            patch("plumbcode.providers.run_subprocess") as mock_run,
+        ):
+            mock_run.return_value = SubprocessOutcome(
+                command=["claude", "-p", "Continue", f"--api-key={key_arg}"],
+                exit_code=1,
+                stdout=straddling_stdout,
+                stderr=f"Auth error with key {key_pause}",
+            )
+            final_cp, _ = engine.run_with_handover(cp, {"claude-code": adapter})
+
+        saved_json = (
+            tmp_path / ".plumbcode" / "checkpoints" / f"{final_cp.session_id}.json"
+        ).read_text(encoding="utf-8")
+        brief = engine.store.render_handover_brief(engine.store.load(final_cp.session_id))
+
+        for blob in (saved_json, brief):
+            assert key_pause not in blob
+            assert key_arg not in blob
+            assert key_boundary not in blob
+            assert "BoundaryCutKey" not in blob
+            assert "[REDACTED]" in blob

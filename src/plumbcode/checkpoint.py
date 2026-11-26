@@ -41,14 +41,19 @@ def redact_secrets(text: str) -> str:
 def _sanitize_checkpoint(checkpoint: Checkpoint) -> None:
     """Redact any secret-like tokens in checkpoint text fields in-place before writing."""
     checkpoint.next_action = redact_secrets(checkpoint.next_action)
+    if checkpoint.pause_reason:
+        checkpoint.pause_reason = redact_secrets(checkpoint.pause_reason)
     checkpoint.decisions = [redact_secrets(d) for d in checkpoint.decisions]
     checkpoint.open_questions = [redact_secrets(q) for q in checkpoint.open_questions]
     if checkpoint.workspace and checkpoint.workspace.diff_excerpt:
         checkpoint.workspace.diff_excerpt = redact_secrets(checkpoint.workspace.diff_excerpt)
     for outcome in checkpoint.command_outcomes:
+        outcome.command = redact_secrets(outcome.command)
         outcome.summary = redact_secrets(outcome.summary)
         outcome.stdout_tail = redact_secrets(outcome.stdout_tail)
         outcome.stderr_tail = redact_secrets(outcome.stderr_tail)
+    for event in checkpoint.handover_history:
+        event.reason = redact_secrets(event.reason)
 
 
 class CheckpointStore:
