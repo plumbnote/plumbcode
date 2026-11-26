@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 from pathlib import Path
 
 from .models import (
@@ -12,6 +13,47 @@ from .models import (
     PlanStep,
     WorkspaceSnapshot,
 )
+
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{16,}"),
+    re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|secret[_-]?key|password)\s*[:=]\s*[\"']?)[A-Za-z0-9._/-]{12,}"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub API keys, bearer tokens, and secret assignments before persisting logs or checkpoints."""
+    if not text:
+        return text
+    cleaned = text
+    for pattern in _SECRET_PATTERNS:
+        if pattern.groups:
+            cleaned = pattern.sub(r"\1[REDACTED]", cleaned)
+        else:
+            cleaned = pattern.sub("[REDACTED]", cleaned)
+    return cleaned
+
+
+def _sanitize_checkpoint(checkpoint: Checkpoint) -> None:
+    """Redact any secret-like tokens in checkpoint text fields in-place before writing."""
+    checkpoint.next_action = redact_secrets(checkpoint.next_action)
+    if checkpoint.pause_reason:
+        checkpoint.pause_reason = redact_secrets(checkpoint.pause_reason)
+    checkpoint.decisions = [redact_secrets(d) for d in checkpoint.decisions]
+    checkpoint.open_questions = [redact_secrets(q) for q in checkpoint.open_questions]
+    if checkpoint.workspace and checkpoint.workspace.diff_excerpt:
+        checkpoint.workspace.diff_excerpt = redact_secrets(checkpoint.workspace.diff_excerpt)
+    for outcome in checkpoint.command_outcomes:
+        outcome.command = redact_secrets(outcome.command)
+        outcome.summary = redact_secrets(outcome.summary)
+        outcome.stdout_tail = redact_secrets(outcome.stdout_tail)
+        outcome.stderr_tail = redact_secrets(outcome.stderr_tail)
+    for event in checkpoint.handover_history:
+        event.reason = redact_secrets(event.reason)
 
 
 class CheckpointStore:
@@ -64,7 +106,8 @@ class CheckpointStore:
         )
 
     def save(self, checkpoint: Checkpoint) -> Path:
-        """Atomically save a checkpoint to disk and update latest pointer."""
+        """Atomically save a secret-redacted checkpoint to disk and update latest pointer."""
+        _sanitize_checkpoint(checkpoint)
         checkpoint.updated_at = datetime.datetime.now(
             datetime.timezone.utc
         ).isoformat()

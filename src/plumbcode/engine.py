@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
@@ -183,10 +184,17 @@ class SessionEngine:
         checkpoint: Checkpoint,
         adapters: dict[str, object],
         max_handovers: int = 4,
+        on_event: Callable[[dict], None] | None = None,
     ) -> tuple[Checkpoint, list[dict]]:
         event_log: list[dict] = []
         handovers_done = 0
         unavailable_providers: set[str] = set()
+
+        def _emit(entry: dict, record: bool = True) -> None:
+            if record:
+                event_log.append(entry)
+            if on_event is not None:
+                on_event(entry)
 
         while True:
             if checkpoint.status in ("completed", "failed", "paused"):
@@ -237,7 +245,7 @@ class SessionEngine:
                             cooldown_seconds=0,
                         )
                     )
-                    event_log.append(
+                    _emit(
                         {
                             "event": "handover",
                             "from": provider_name,
@@ -255,11 +263,20 @@ class SessionEngine:
                     self.store.save(checkpoint)
                     continue
 
+            next_step = self.store.first_unfinished_step(checkpoint)
+            _emit(
+                {
+                    "event": "provider_start",
+                    "provider": provider_name,
+                    "step": next_step.description if next_step else checkpoint.next_action,
+                },
+                record=False,
+            )
             result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
             self._apply_provider_result(checkpoint, result)
             self.store.refresh_workspace(checkpoint)
 
-            event_log.append(
+            _emit(
                 {
                     "provider": provider_name,
                     "status": result.status,
@@ -308,7 +325,7 @@ class SessionEngine:
                     cooldown_seconds=result.cooldown_seconds,
                     mark_limited=True,
                 )
-                event_log.append(
+                _emit(
                     {
                         "event": "handover",
                         "from": provider_name,

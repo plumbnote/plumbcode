@@ -37,6 +37,8 @@ _ASCII_GLYPHS = {
     "░": ".",
     "·": ".",
     "—": "-",
+    "▶": ">",
+    "↻": "~",
 }
 
 _BADGE_TONES = {
@@ -343,4 +345,69 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
         lines.append(f"       Reason: {_clean(checkpoint.pause_reason, 160)}")
     if checkpoint.next_action and checkpoint.status != "completed":
         lines.append(f"       Next:   {_clean(checkpoint.next_action, 160)}")
+    return _finalize(lines)
+
+
+def render_streaming_event(event: dict, use_color: bool = False) -> str:
+    """Format one live streaming progress line for ``plumbcode run`` / ``resume --run``."""
+    kind = event.get("event")
+    if kind == "provider_start":
+        provider = _clean(str(event.get("provider") or "(none)"))
+        step = _clean(str(event.get("step") or ""), 80)
+        suffix = f" — {step}" if step else ""
+        return _finalize(
+            [
+                f"▶ {_style(provider, _BOLD, _CYAN, use_color=use_color)} running{suffix}"
+            ]
+        )
+    if kind == "handover":
+        src = _clean(str(event.get("from") or "(none)"))
+        dst = _clean(str(event.get("to") or "paused"))
+        reason = _clean(str(event.get("reason") or "handover"), 140)
+        arrow = _style(f"{src} → {dst}", _YELLOW, _BOLD, use_color=use_color)
+        return _finalize([f"↻ Handover {arrow}: {reason}"])
+
+    provider = _clean(str(event.get("provider") or "(none)"))
+    status = str(event.get("status") or "unknown")
+    summary = _clean(str(event.get("summary") or ""), 140)
+    badge = _badge(status, use_color)
+    suffix = f" — {summary}" if summary else ""
+    return _finalize([f"● {provider} {badge}{suffix}"])
+
+
+def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> str:
+    """Render a full interactive handover replay summary for ``plumbcode resume --replay``."""
+    heading = lambda text: _style(text, _BOLD, _CYAN, use_color=use_color)
+    lines = [
+        heading("Handover replay"),
+        f"Session:  {_clean(checkpoint.session_id)}",
+        f"Goal:     {_clean(checkpoint.goal, 120)}",
+        f"Status:   {_badge(checkpoint.status, use_color)}",
+        f"Provider: {_clean(checkpoint.active_provider or '(none)')}",
+        "",
+        render_handover_timeline(checkpoint, use_color=use_color),
+    ]
+
+    if checkpoint.workspace.diff_stat:
+        lines += ["", heading("Workspace diff stat"), f"  {_clean(checkpoint.workspace.diff_stat, 200)}"]
+
+    if checkpoint.decisions:
+        lines += ["", heading("Recorded decisions")]
+        for decision in checkpoint.decisions:
+            lines.append(f"  - {_clean(decision, 160)}")
+
+    interrupted = [
+        o for o in checkpoint.command_outcomes if o.status in ("interrupted", "unknown")
+    ]
+    if interrupted:
+        lines += [
+            "",
+            _style("Verification required before retrying:", _YELLOW, _BOLD, use_color=use_color),
+        ]
+        for outcome in interrupted:
+            lines.append(f"  ! {_clean(outcome.command, 100)} ({_clean(outcome.status)})")
+
+    if checkpoint.next_action:
+        lines += ["", heading("Next action"), f"  {_clean(checkpoint.next_action, 180)}"]
+
     return _finalize(lines)

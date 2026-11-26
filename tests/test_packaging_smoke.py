@@ -81,8 +81,71 @@ class TestPackagingAndInstallSmoke:
         assert payload["tests_passed"] is True
         assert payload["handovers"] == 1
 
+    def test_isolated_target_install_smoke(self, tmp_path: Path):
+        """Verify standalone zero-dependency install into an isolated directory works."""
+        import os
+
+        target_dir = tmp_path / "isolated_pkg"
+        install = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--no-deps",
+                "--no-build-isolation",
+                "--target",
+                str(target_dir),
+                str(REPO_ROOT),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        # Fallback to normal isolated build if --no-build-isolation lacks wheel locally
+        if install.returncode != 0:
+            install = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-deps",
+                    "--target",
+                    str(target_dir),
+                    str(REPO_ROOT),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        assert install.returncode == 0, install.stderr
+
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(target_dir)
+        ver = subprocess.run(
+            [sys.executable, "-m", "plumbcode", "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            check=False,
+        )
+        assert ver.returncode == 0
+        assert ver.stdout.strip() == "plumbcode 1.0.0"
+
     def test_release_files_exist_and_are_privacy_scrubbed(self):
-        required_docs = ["README.md", "CHANGELOG.md", "RELEASE.md", "LICENSE", "pyproject.toml"]
+        required_docs = [
+            "README.md",
+            "CHANGELOG.md",
+            "RELEASE.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "LICENSE",
+            "pyproject.toml",
+        ]
         forbidden_patterns = [
             re.compile(r"[A-Za-z]:\\Users\\", re.IGNORECASE),
             re.compile(r"/Users/[a-zA-Z0-9._-]+/"),

@@ -113,7 +113,7 @@ def _sanitize_base_url(value: Any) -> str | None:
         host = (parts.hostname or "").lower()
     except ValueError:
         return None
-    if parts.username or parts.password:
+    if parts.username or parts.password or parts.query or parts.fragment:
         return None
     if not host:
         return None

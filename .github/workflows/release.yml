@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify:
+    name: Build wheel/sdist & install smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Configure Git identity
+        run: |
+          git config --global user.name "PlumbCode Release CI"
+          git config --global user.email "release-ci@example.invalid"
+
+      - name: Install build and test tools
+        run: pip install --upgrade pip build twine pytest
+
+      - name: Run full test suite
+        run: |
+          pip install -e ".[dev]"
+          pytest -v
+
+      - name: Build sdist and wheel
+        run: |
+          python -m build
+          twine check dist/*
+
+      - name: Isolated wheel install smoke test
+        run: |
+          python -m venv /tmp/plumbcode-smoke
+          /tmp/plumbcode-smoke/bin/pip install --no-deps dist/*.whl
+          /tmp/plumbcode-smoke/bin/plumbcode --version
+          /tmp/plumbcode-smoke/bin/plumbcode demo --json
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: plumbcode-dist
+          path: dist/*
+
+  github-release:
+    name: Publish GitHub Release
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: plumbcode-dist
+          path: dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "PlumbCode ${GITHUB_REF_NAME}" \
+            --generate-notes
