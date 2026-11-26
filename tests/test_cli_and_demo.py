@@ -64,6 +64,9 @@ def _fake_adapters(monkeypatch, calls: list[str]) -> None:
             super().__init__()
             self.name = name
 
+        def check_available(self):
+            return True, ""
+
         def execute(self, checkpoint, workspace_dir):
             calls.append(self.name)
             return ProviderResult(provider=self.name, status="completed")

@@ -90,6 +90,7 @@ class ProviderAdapter:
     name: str = ""
     display_name: str = ""
     is_local: bool = False
+    can_edit_files: bool = True
     default_command: str = ""
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
@@ -159,6 +160,43 @@ class ProviderAdapter:
                 command_outcomes=[cmd_outcome],
             )
 
+        if outcome.exit_code == 0:
+            if not self.can_edit_files:
+                summary = (
+                    f"{self.display_name} returned advisory text output "
+                    "(text-only adapter cannot edit workspace files; review and apply manually)"
+                )
+                cmd_outcome = CommandOutcome(
+                    command=cmd_str,
+                    exit_code=0,
+                    status="passed",
+                    summary=summary,
+                    stdout_tail=outcome.stdout[-500:],
+                    stderr_tail=outcome.stderr[-500:],
+                    timestamp=_utc_now(),
+                )
+                return ProviderResult(
+                    provider=self.name,
+                    status="paused_for_review",
+                    summary=summary,
+                    command_outcomes=[cmd_outcome],
+                )
+            cmd_outcome = CommandOutcome(
+                command=cmd_str,
+                exit_code=0,
+                status="passed",
+                summary=f"{self.display_name} completed successfully",
+                stdout_tail=outcome.stdout[-500:],
+                stderr_tail=outcome.stderr[-500:],
+                timestamp=_utc_now(),
+            )
+            return ProviderResult(
+                provider=self.name,
+                status="completed",
+                summary=f"{self.display_name} completed successfully",
+                command_outcomes=[cmd_outcome],
+            )
+
         signal = detect_quota_signal(self.name, combined, exit_code=outcome.exit_code)
         if signal.detected:
             cmd_outcome = CommandOutcome(
@@ -175,23 +213,6 @@ class ProviderAdapter:
                 status="quota_limited",
                 summary=signal.reason or "usage limit reached",
                 cooldown_seconds=signal.retry_after_seconds,
-                command_outcomes=[cmd_outcome],
-            )
-
-        if outcome.exit_code == 0:
-            cmd_outcome = CommandOutcome(
-                command=cmd_str,
-                exit_code=0,
-                status="passed",
-                summary=f"{self.display_name} completed successfully",
-                stdout_tail=outcome.stdout[-500:],
-                stderr_tail=outcome.stderr[-500:],
-                timestamp=_utc_now(),
-            )
-            return ProviderResult(
-                provider=self.name,
-                status="completed",
-                summary=f"{self.display_name} completed successfully",
                 command_outcomes=[cmd_outcome],
             )
 
@@ -266,7 +287,7 @@ class KimiCodeAdapter(ProviderAdapter):
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "--print", prompt, *extra]
+        return [self.command_name, "--print", "--prompt", prompt, *extra]
 
 
 class OpenCodeAdapter(ProviderAdapter):
@@ -284,6 +305,7 @@ class OllamaAdapter(ProviderAdapter):
     name = "ollama"
     display_name = "Ollama"
     is_local = True
+    can_edit_files = False
     default_command = "ollama"
 
     @property

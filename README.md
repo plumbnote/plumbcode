@@ -93,11 +93,15 @@ Goal: Fix CSV parser dropping the final row when input has no trailing newline
 | --- | --- | --- | --- |
 | Anthropic Claude Code | `ClaudeCodeAdapter` | `claude -p <brief>` | Cloud |
 | OpenAI Codex | `CodexAdapter` | `codex exec <brief>` | Cloud |
-| Kimi Code | `KimiCodeAdapter` | `kimi --print <brief>` | Cloud |
+| Kimi Code | `KimiCodeAdapter` | `kimi --print --prompt <brief>` | Cloud |
 | OpenCode | `OpenCodeAdapter` | `opencode run <brief>` | Cloud / Multi-API |
-| Local Ollama | `OllamaAdapter` | `ollama run <model> <brief>` + `/api/tags` probe | Local (`local_only` safe) |
+| Local Ollama | `OllamaAdapter` | `ollama run <model> <brief>` + `/api/tags` probe | Local (`local_only` safe, advisory) |
 
-> **Check your CLI's permissions before relying on `plumbcode run`.** PlumbCode treats exit code 0 as completion; it does not independently verify the work. Pass any flags your CLI needs for non-interactive edits through `extra_args`. `ollama run` only prints a model response and does not edit files. The automated tests mock the provider CLIs, so verify each adapter against your installed version. **Known issue on Windows:** CLIs installed as `.cmd` shims (typical for npm installs) show as available but fail to launch with "Command not found".
+> **Check permissions and untrusted checkouts before running `plumbcode run`.**
+> - `KimiCodeAdapter` invokes `kimi --print --prompt`, where `--print` implies `--yolo` (auto-approves actions).
+> - `OllamaAdapter` runs `ollama run`, which prints advisory text without editing files; PlumbCode pauses the session for review (`paused`) instead of marking plan steps completed.
+> - `command` and `extra_args` are read from `.plumbcode/config.json`; inspect that file before running `plumbcode run` in an untrusted checkout.
+> - Full multiline handover briefs are delivered via UTF-8 `stdin` and saved to `.plumbcode/handover_brief.md` so Windows `.cmd` shims work cleanly without argument truncation.
 
 All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interruption handling and feed output through `plumbcode.quota.detect_quota_signal` (including automatic `retry-after` duration parsing).
 

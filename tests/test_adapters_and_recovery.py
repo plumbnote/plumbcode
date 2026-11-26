@@ -162,7 +162,7 @@ class TestRealAdaptersMockedExecution:
         with patch("plumbcode.providers.run_subprocess") as mock_run:
             mock_run.return_value = SubprocessOutcome(command=["ollama"], exit_code=0, stdout="ok")
             res = adapter.execute(cp, tmp_path)
-            assert res.status == "completed"
+            assert res.status == "paused_for_review"
             cmd = mock_run.call_args.kwargs["command"]
             assert cmd[:3] == ["ollama", "run", "qwen2.5-coder:7b"]
 
@@ -183,6 +183,9 @@ class TestAtomicCheckpointsAndRecovery:
             name = "claude-code"
             display_name = "Claude Code"
             is_local = False
+
+            def check_available(self):
+                return True, ""
 
             def execute(self, checkpoint, workspace_dir):
                 return self._outcome_to_result(
@@ -213,6 +216,9 @@ class TestAtomicCheckpointsAndRecovery:
                 self.name = name
                 self.display_name = name
 
+            def check_available(self):
+                return True, ""
+
             def execute(self, checkpoint, workspace_dir):
                 return ProviderResult(
                     provider=self.name,
@@ -224,6 +230,9 @@ class TestAtomicCheckpointsAndRecovery:
         class CompletingAdapter(ProviderAdapter):
             name = "opencode"
             display_name = "OpenCode"
+
+            def check_available(self):
+                return True, ""
 
             def execute(self, checkpoint, workspace_dir):
                 return ProviderResult(
@@ -292,3 +301,167 @@ class TestWindowsShimAndEligibilityGuards:
         final_cp, _ = engine.run_with_handover(cp, router.get_adapters())
         assert final_cp.status == "paused"
         assert "ineligible" in (final_cp.pause_reason or "").lower()
+
+
+class TestReviewerBlockerRegressions:
+    def test_exit_zero_mentioning_rate_limit_is_not_quota_limited(self, tmp_path: Path):
+        store = CheckpointStore(tmp_path)
+        cp = store.create(goal="Add login rate limiting", plan_steps=["Implement middleware"])
+        adapter = ClaudeCodeAdapter()
+
+        with patch("plumbcode.providers.run_subprocess") as mock_run:
+            mock_run.return_value = SubprocessOutcome(
+                command=["claude", "-p", "..."],
+                exit_code=0,
+                stdout="Done. Added a rate limit to the login endpoint; all tests pass.",
+            )
+            res = adapter.execute(cp, tmp_path)
+            assert res.status == "completed"
+            assert res.cooldown_seconds is None
+
+    def test_kimi_adapter_uses_prompt_flag(self, tmp_path: Path):
+        store = CheckpointStore(tmp_path)
+        cp = store.create(goal="Fix parser", plan_steps=["Step 1"])
+        adapter = KimiCodeAdapter()
+        cmd = adapter.build_command("Continue session", cp, tmp_path)
+        assert cmd == ["kimi", "--print", "--prompt", "Continue session"]
+
+    def test_missing_first_cli_skips_to_next_provider_without_cooldown(self, tmp_path: Path):
+        class MissingCLIAdapter(ProviderAdapter):
+            name = "claude-code"
+            display_name = "Claude Code"
+
+            def check_available(self):
+                return False, "CLI 'claude' not found on PATH"
+
+            def execute(self, checkpoint, workspace_dir):
+                raise AssertionError("Unavailable adapter must not be executed")
+
+        class WorkingSecondAdapter(ProviderAdapter):
+            name = "codex"
+            display_name = "Codex"
+
+            def check_available(self):
+                return True, ""
+
+            def execute(self, checkpoint, workspace_dir):
+                return ProviderResult(provider="codex", status="completed", summary="Codex finished")
+
+        router = ProviderRouter(tmp_path, config=ProjectConfig.default())
+        engine = SessionEngine(tmp_path, router=router)
+        cp = engine.start_session(goal="Skip missing CLI", plan_steps=["Finish"])
+        final_cp, _ = engine.run_with_handover(
+            cp,
+            {"claude-code": MissingCLIAdapter(), "codex": WorkingSecondAdapter()},
+        )
+        assert final_cp.status == "completed"
+        assert final_cp.active_provider == "codex"
+        assert router.is_cooling_down("claude-code")[0] is False
+        assert len(final_cp.handover_history) == 1
+        assert final_cp.handover_history[0].cooldown_seconds == 0
+
+    def test_ollama_exit_zero_pauses_for_review_without_completing_plan(self, tmp_path: Path):
+        cfg = ProjectConfig.default()
+        cfg.local_only = True
+        cfg.provider_order = ["ollama"]
+        router = ProviderRouter(tmp_path, config=cfg)
+        engine = SessionEngine(tmp_path, router=router)
+        cp = engine.start_session(goal="Local advisory run", plan_steps=["Edit src/app.py"])
+
+        adapter = OllamaAdapter(cfg.providers["ollama"])
+        with (
+            patch.object(adapter, "check_available", return_value=(True, "")),
+            patch("plumbcode.providers.run_subprocess") as mock_run,
+        ):
+            mock_run.return_value = SubprocessOutcome(
+                command=["ollama", "run", "qwen2.5-coder:14b", "..."],
+                exit_code=0,
+                stdout="Suggested patch: update line 10",
+            )
+            final_cp, _ = engine.run_with_handover(cp, {"ollama": adapter})
+
+        assert final_cp.status == "paused"
+        assert "advisory" in (final_cp.pause_reason or "").lower()
+        assert final_cp.plan[0].status == "pending"
+
+    def test_unmocked_two_provider_handover_with_utf8_stdin_and_stdout(self, tmp_path: Path):
+        import os
+
+        bin_dir = tmp_path / "fake_bins"
+        bin_dir.mkdir()
+        first_py = bin_dir / "first_cli.py"
+        second_py = bin_dir / "second_cli.py"
+        marker = tmp_path / "second_received.txt"
+
+        first_py.write_text(
+            "import sys\n"
+            "sys.stdin.read()\n"
+            "sys.stderr.write('Rate limit exceeded: try again in 5 minutes\\n')\n"
+            "sys.exit(1)\n",
+            encoding="utf-8",
+        )
+        second_py.write_text(
+            "import sys, pathlib\n"
+            "data = sys.stdin.read()\n"
+            f"pathlib.Path({str(marker)!r}).write_text(data, encoding='utf-8')\n"
+            "sys.stdout.write('✓ Fixed parser → all checks passed — café\\n')\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+
+        if os.name == "nt":
+            first_cmd = bin_dir / "fake-claude.cmd"
+            second_cmd = bin_dir / "fake-codex.cmd"
+            first_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{first_py}" %*\r\n', encoding="utf-8")
+            second_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{second_py}" %*\r\n', encoding="utf-8")
+        else:
+            first_cmd = bin_dir / "fake-claude"
+            second_cmd = bin_dir / "fake-codex"
+            first_cmd.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{first_py}" "$@"\n', encoding="utf-8")
+            second_cmd.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{second_py}" "$@"\n', encoding="utf-8")
+            first_cmd.chmod(0o755)
+            second_cmd.chmod(0o755)
+
+        cfg = ProjectConfig.default()
+        cfg.provider_order = ["claude-code", "codex"]
+        cfg.providers["claude-code"].command = str(first_cmd)
+        cfg.providers["codex"].command = str(second_cmd)
+        router = ProviderRouter(tmp_path, config=cfg)
+        engine = SessionEngine(tmp_path, router=router)
+
+        cp = engine.start_session(goal="Handle UTF-8 handover", plan_steps=["Finish fix"])
+        final_cp, _ = engine.run_with_handover(cp, router.get_adapters())
+
+        assert final_cp.status == "completed"
+        assert final_cp.active_provider == "codex"
+        assert len(final_cp.handover_history) == 1
+        assert final_cp.handover_history[0].cooldown_seconds == 300
+        # Verify UTF-8 brief containing '→' arrived intact at the second provider
+        received = marker.read_text(encoding="utf-8")
+        assert "→" in received
+        # Verify UTF-8 stdout was captured without UnicodeDecodeError
+        assert "✓ Fixed parser → all checks passed — café" in final_cp.command_outcomes[-1].stdout_tail
+
+    def test_timeout_kills_grandchild_process_tree(self, tmp_path: Path):
+        import time
+
+        sentinel = tmp_path / "grandchild_wrote.txt"
+        grandchild_code = (
+            "import time, pathlib; "
+            "time.sleep(2.5); "
+            f"pathlib.Path({str(sentinel)!r}).write_text('survived', encoding='utf-8')"
+        )
+        parent_code = (
+            "import subprocess, sys, time; "
+            f"subprocess.Popen([sys.executable, '-c', {grandchild_code!r}]); "
+            "time.sleep(10)"
+        )
+
+        start = time.monotonic()
+        outcome = run_subprocess([sys.executable, "-c", parent_code], cwd=tmp_path, timeout_seconds=1)
+        elapsed = time.monotonic() - start
+
+        assert outcome.timed_out is True
+        assert elapsed < 5.0
+        time.sleep(3.0)
+        assert not sentinel.exists(), "Grandchild process survived timeout and wrote to workspace"

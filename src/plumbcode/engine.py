@@ -95,11 +95,17 @@ class SessionEngine:
         self.store.refresh_workspace(checkpoint)
         from_provider = checkpoint.active_provider
 
+        applied_cooldown = 0
         if mark_limited and from_provider:
+            if cooldown_seconds is not None and cooldown_seconds > 0:
+                applied_cooldown = cooldown_seconds
+            else:
+                cfg = self.router.config.providers.get(from_provider)
+                applied_cooldown = cfg.cooldown_seconds if (cfg and cfg.cooldown_seconds > 0) else 900
             self.router.mark_rate_limited(
                 from_provider,
                 reason=reason,
-                cooldown_seconds=cooldown_seconds,
+                cooldown_seconds=applied_cooldown,
             )
 
         exclude: set[str] = set()
@@ -113,7 +119,7 @@ class SessionEngine:
             from_provider=from_provider,
             to_provider=next_provider.name if next_provider else None,
             reason=reason,
-            cooldown_seconds=cooldown_seconds or 0,
+            cooldown_seconds=applied_cooldown,
         )
         checkpoint.handover_history.append(event)
 
@@ -180,14 +186,19 @@ class SessionEngine:
     ) -> tuple[Checkpoint, list[dict]]:
         event_log: list[dict] = []
         handovers_done = 0
+        unavailable_providers: set[str] = set()
 
         while True:
             if checkpoint.status in ("completed", "failed", "paused"):
                 break
 
             provider_name = checkpoint.active_provider
-            if not provider_name or self._provider_eligible(provider_name) is None:
-                fallback = self._select_eligible()
+            if (
+                not provider_name
+                or provider_name in unavailable_providers
+                or self._provider_eligible(provider_name) is None
+            ):
+                fallback = self._select_eligible(exclude=unavailable_providers)
                 if fallback is None:
                     checkpoint.status = "paused"
                     checkpoint.pause_reason = (
@@ -210,6 +221,40 @@ class SessionEngine:
                 )
                 break
 
+            check_fn = getattr(adapter, "check_available", None)
+            if callable(check_fn):
+                available, avail_reason = check_fn()
+                if not available:
+                    unavailable_providers.add(provider_name)
+                    skip_reason = f"Provider unavailable: {avail_reason or 'CLI not installed'}"
+                    next_provider = self._select_eligible(exclude=unavailable_providers)
+                    checkpoint.handover_history.append(
+                        HandoverEvent(
+                            timestamp=_utc_now(),
+                            from_provider=provider_name,
+                            to_provider=next_provider.name if next_provider else None,
+                            reason=skip_reason,
+                            cooldown_seconds=0,
+                        )
+                    )
+                    event_log.append(
+                        {
+                            "event": "handover",
+                            "from": provider_name,
+                            "to": next_provider.name if next_provider else None,
+                            "reason": skip_reason,
+                        }
+                    )
+                    if next_provider is None:
+                        checkpoint.status = "paused"
+                        checkpoint.pause_reason = "All eligible providers are unavailable"
+                        checkpoint.active_provider = None
+                        self.store.save(checkpoint)
+                        break
+                    checkpoint.active_provider = next_provider.name
+                    self.store.save(checkpoint)
+                    continue
+
             result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
             self._apply_provider_result(checkpoint, result)
             self.store.refresh_workspace(checkpoint)
@@ -228,6 +273,14 @@ class SessionEngine:
                 for step in checkpoint.plan:
                     if step.status != "completed":
                         step.status = "completed"
+                self.store.save(checkpoint)
+                break
+
+            if result.status == "paused_for_review":
+                checkpoint.status = "paused"
+                checkpoint.pause_reason = (
+                    result.summary or "Advisory output received; review and apply changes manually"
+                )
                 self.store.save(checkpoint)
                 break
 

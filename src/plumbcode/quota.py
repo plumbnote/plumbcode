@@ -70,7 +70,14 @@ def detect_quota_signal(
     output: str,
     exit_code: int | None = None,
 ) -> QuotaSignal:
-    """Detect whether provider output/exit code indicates a quota or rate limit."""
+    """Detect whether provider output/exit code indicates a quota or rate limit.
+
+    Successful runs (exit_code == 0) are never treated as quota failures based on
+    free-form output text.
+    """
+    if exit_code == 0:
+        return QuotaSignal(detected=False, provider=provider)
+
     text = output or ""
     retry_after = parse_retry_after(text)
 
