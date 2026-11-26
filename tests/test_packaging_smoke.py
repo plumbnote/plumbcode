@@ -7,7 +7,6 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 from plumbcode import __version__
@@ -15,14 +14,42 @@ from plumbcode import __version__
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _load_pyproject_metadata(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if sys.version_info >= (3, 11):
+        import tomllib
+
+        data = tomllib.loads(text)
+        project = data["project"]
+        return {
+            "name": project["name"],
+            "version": project["version"],
+            "script": project["scripts"]["plumbcode"],
+            "has_dependencies": "yes" if project.get("dependencies") else "no",
+        }
+
+    # Python 3.10 stdlib fallback (no tomllib in 3.10)
+    def _extract(pattern: str) -> str:
+        match = re.search(pattern, text, re.MULTILINE)
+        assert match, f"Missing expected field matching {pattern!r} in pyproject.toml"
+        return match.group(1)
+
+    has_deps = bool(re.search(r"^\s*dependencies\s*=\s*\[.+\]", text, re.MULTILINE))
+    return {
+        "name": _extract(r'^\s*name\s*=\s*"([^"]+)"'),
+        "version": _extract(r'^\s*version\s*=\s*"([^"]+)"'),
+        "script": _extract(r'^\s*plumbcode\s*=\s*"([^"]+)"'),
+        "has_dependencies": "yes" if has_deps else "no",
+    }
+
+
 class TestPackagingAndInstallSmoke:
     def test_pyproject_metadata_matches_runtime_version(self):
-        data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        project = data["project"]
-        assert project["name"] == "plumbcode"
-        assert project["version"] == __version__ == "1.0.0"
-        assert project["scripts"]["plumbcode"] == "plumbcode.cli:main"
-        assert project.get("dependencies", []) == []
+        meta = _load_pyproject_metadata(REPO_ROOT / "pyproject.toml")
+        assert meta["name"] == "plumbcode"
+        assert meta["version"] == __version__ == "1.0.0"
+        assert meta["script"] == "plumbcode.cli:main"
+        assert meta["has_dependencies"] == "no"
 
     def test_console_script_entry_point_registered(self):
         eps = importlib.metadata.entry_points(group="console_scripts")

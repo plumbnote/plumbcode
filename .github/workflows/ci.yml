@@ -45,8 +45,9 @@ jobs:
 
       - name: Non-editable install smoke test
         if: ${{ matrix.python-version == '3.11' }}
+        shell: bash
         run: |
           pip uninstall -y plumbcode
-          pip install --no-deps --no-build-isolation .
+          pip install --no-deps .
           plumbcode --version
           plumbcode demo --json
