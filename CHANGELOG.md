@@ -5,29 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - 2026-11-25
+## [1.0.0] - 2026-11-26
 
 ### Added
 
-- PlumbCenter integration via `plumbcenter.py`: reads `~/.plumbnote/providers.json`, maps vendors to PlumbCode providers, never exposes secrets.
+- PlumbCenter integration (`plumbcenter.py`): reads `~/.plumbnote/providers.json` (respecting `PLUMBNOTE_HOME`), maps vendors to PlumbCode providers, validates safe `base_url` values, and checks keyring/DPAPI/env credentials without ever exposing secrets.
 - Interactive `plumbcode init --wizard` / `plumbcode wizard` flow (`wizard.py`) with local-only mode, provider order, cooldown, and Ollama model prompts.
-- Structured terminal UX (`ui.py`): provider tables, session status panels, and handover timelines with `NO_COLOR` / non-TTY fallback.
+- Structured terminal UX (`ui.py`): provider tables, session status panels, and handover timelines with `NO_COLOR`, non-TTY, and legacy code-page ASCII fallback.
 - `timeline`, `run`, and `wizard` commands; `--version` and `--no-color` global flags.
-- Five built-in providers: Claude Code, Codex, Kimi Code, OpenCode (new), and Ollama.
-- Subprocess provider adapters with timeout/interruption handling and quota / `retry-after` detection.
+- Five built-in providers: Claude Code, Codex, Kimi Code, OpenCode, and local Ollama.
+- Subprocess provider adapters (`runner.py`, `providers.py`) with UTF-8 I/O, Windows `.cmd` shim resolution, process-tree termination on timeout/interrupt, and quota / `retry-after` detection (`quota.py`).
 - Per-provider `timeout_seconds` and `extra_args` settings.
-- GitHub Actions CI on Ubuntu and Windows (Python 3.10–3.12): `pytest`, `plumbcode --version`, `plumbcode demo --json`.
-- MIT `LICENSE` and this changelog.
+- GitHub Actions CI on Ubuntu and Windows (Python 3.10–3.12): `pytest`, non-editable install smoke test, `plumbcode --version`, and `plumbcode demo --json`.
+- MIT `LICENSE`, `RELEASE.md` v1.0.0 release checklist, and this changelog.
 
 ### Changed
 
-- Version 1.0.0 with license, classifiers, keywords, and project URLs in `pyproject.toml`.
-- `providers`, `status`, and `demo` text output now use tables, panels, and the handover timeline. `--json` payloads keep their existing fields.
-- Checkpoints are written atomically; interrupted runs pause the session for verification.
+- Version 1.0.0 with MIT license, classifiers, keywords, and project URLs in `pyproject.toml`.
+- `providers`, `status`, and `demo` text output now use structured tables, panels, and the handover timeline while keeping `--json` payloads backwards-compatible.
+- Checkpoints are written atomically; interrupted runs pause for verification; text-only `OllamaAdapter` runs pause for review (`paused_for_review`) instead of falsely completing plan steps.
+- `KimiCodeAdapter` invokes `kimi --print --prompt <brief>` and `SessionEngine.run_with_handover` automatically skips unavailable CLIs without applying a cooldown.
 
 ### Fixed
 
-- `checkpoint --next-action` and `--decision` are now saved.
+- `checkpoint --next-action` and `--decision` persistence.
+- Windows UTF-8 stdin/stdout handling and `Ctrl+C` responsiveness in `runner.py`.
+- Exit-0 runs mentioning "rate limit" in normal output are no longer misclassified as `quota_limited`.
 - Output no longer fails on Windows consoles or pipes that cannot encode Unicode.
 
 ## [0.1.0] - 2026-11-25
