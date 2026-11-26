@@ -10,7 +10,9 @@ from pathlib import Path
 from plumbcode import __version__
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
+from plumbcode.doctor import render_doctor_report, run_doctor
 from plumbcode.engine import SessionEngine
+from plumbcode.ledger import LedgerStore
 from plumbcode.models import CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config
 from plumbcode.ui import (
@@ -441,6 +443,55 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     return 0 if summary.get("status") == "completed" else 1
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    pc_path = Path(args.plumbcenter_file).expanduser() if args.plumbcenter_file else None
+    report = run_doctor(
+        workspace,
+        providers_json=pc_path,
+        probe_endpoints=args.probe_endpoints,
+    )
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(render_doctor_report(report, use_color=_use_color(args)))
+    return 0 if report.ok else 1
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    ledger = LedgerStore(workspace)
+    fmt = args.format
+    if fmt == "json":
+        content = ledger.export_json(session_id=args.session)
+    elif fmt == "markdown":
+        content = ledger.export_markdown(session_id=args.session)
+    else:
+        summary = ledger.summarize(session_id=args.session)
+        lines = [
+            f"PlumbCode usage & handover report ({summary['total_sessions']} session(s), {summary['total_events']} event(s))",
+            f"  Handovers:       {summary['handovers']}",
+            f"  Total cooldown:  {summary['total_cooldown_seconds']}s",
+            f"  Hook runs:       {summary['hook_runs']}",
+        ]
+        if summary["provider_runs"]:
+            runs_str = ", ".join(f"{k}={v}" for k, v in sorted(summary["provider_runs"].items()))
+            lines.append(f"  Provider runs:   {runs_str}")
+        if summary["quota_limits"]:
+            ql_str = ", ".join(f"{k}={v}" for k, v in sorted(summary["quota_limits"].items()))
+            lines.append(f"  Quota limits:    {ql_str}")
+        content = "\n".join(lines)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(content, encoding="utf-8")
+        print(f"Wrote {fmt} report to {out_path}")
+    else:
+        print(content)
+    return 0
+
+
 def _ensure_git_repo(workspace: Path) -> None:
     if (workspace / ".git").exists():
         return
@@ -567,6 +618,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_demo.add_argument("--local-only", action="store_true")
     p_demo.add_argument("--json", action="store_true")
     p_demo.set_defaults(func=_cmd_demo)
+
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="Verify Git workspace, ~/.plumbnote/providers.json, keyring credentials, and provider/quota health",
+    )
+    p_doctor.add_argument("--plumbcenter-file", metavar="PATH", help="Path to PlumbCenter providers.json")
+    p_doctor.add_argument("--probe-endpoints", action="store_true", help="Probe configured HTTP(S) endpoints")
+    p_doctor.add_argument("--json", action="store_true")
+    p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_report = sub.add_parser(
+        "report",
+        help="Export local session usage and handover ledger (text, JSON, or Markdown)",
+    )
+    p_report.add_argument("--session", metavar="ID", help="Filter report to one session ID")
+    p_report.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    p_report.add_argument("--output", metavar="PATH", help="Write report to a file instead of stdout")
+    p_report.set_defaults(func=_cmd_report)
 
     return parser
 

@@ -89,6 +89,7 @@ class ProjectConfig:
     provider_order: list[str]
     local_only: bool = False
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
+    hooks: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def default(cls) -> ProjectConfig:
@@ -260,6 +261,11 @@ ProjectConfig.from_dict = classmethod(lambda cls, data: cls(
     provider_order=data.get("provider_order", []),
     local_only=data.get("local_only", False),
     providers={name: ProviderConfig.from_dict(config) for name, config in data.get("providers", {}).items()},
+    hooks={
+        str(k): [str(cmd) for cmd in v]
+        for k, v in (data.get("hooks") or {}).items()
+        if isinstance(v, list)
+    },
 ))
 
 def _provider_result_to_dict(self) -> dict:

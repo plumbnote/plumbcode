@@ -1,0 +1,296 @@
+"""Diagnostic health checks for ``plumbcode doctor``."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from plumbcode.git_utils import capture_workspace_snapshot
+from plumbcode.plumbcenter import (
+    default_providers_path,
+    has_plumbcenter_secret,
+    load_plumbcenter_providers,
+)
+from plumbcode.providers import ProviderRouter, load_config
+from plumbcode.ui import render_table
+
+
+@dataclass
+class DoctorCheck:
+    """One diagnostic check result."""
+
+    category: str
+    name: str
+    status: str  # "ok" | "warn" | "error"
+    detail: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "category": self.category,
+            "name": self.name,
+            "status": self.status,
+            "detail": self.detail,
+        }
+
+
+@dataclass
+class DoctorReport:
+    """Aggregated health report from ``plumbcode doctor``."""
+
+    workspace: str
+    checks: list[DoctorCheck] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(c.status != "error" for c in self.checks)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "workspace": self.workspace,
+            "summary": {
+                "ok": sum(1 for c in self.checks if c.status == "ok"),
+                "warn": sum(1 for c in self.checks if c.status == "warn"),
+                "error": sum(1 for c in self.checks if c.status == "error"),
+            },
+            "checks": [c.to_dict() for c in self.checks],
+        }
+
+
+def _probe_http_endpoint(url: str, timeout: float = 2.0) -> tuple[bool, str]:
+    """Perform an unauthenticated reachability probe (never sends credentials)."""
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return True, f"reachable (HTTP {resp.status})"
+    except urllib.error.HTTPError as exc:
+        # 401/403/404/405 still proves the endpoint host is reachable over HTTPS
+        if exc.code in (401, 403, 404, 405):
+            return True, f"reachable (HTTP {exc.code})"
+        return False, f"HTTP {exc.code}"
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, f"unreachable ({exc.__class__.__name__})"
+
+
+def run_doctor(
+    workspace_dir: Path,
+    *,
+    providers_json: Path | None = None,
+    probe_endpoints: bool = False,
+    keyring_module: Any | None = None,
+) -> DoctorReport:
+    """Run workspace, PlumbCenter, keyring, CLI, and quota/cooldown health checks."""
+    workspace = Path(workspace_dir).resolve()
+    checks: list[DoctorCheck] = []
+
+    # 1. Git workspace check
+    snapshot = capture_workspace_snapshot(workspace)
+    if (workspace / ".git").exists():
+        changed_count = len(set(snapshot.changed_files) | set(snapshot.untracked_files))
+        checks.append(
+            DoctorCheck(
+                category="workspace",
+                name="git",
+                status="ok",
+                detail=f"branch={snapshot.branch or '(detached)'}, {changed_count} modified/untracked",
+            )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                category="workspace",
+                name="git",
+                status="warn",
+                detail="not a Git repository (run `git init` for diff capture)",
+            )
+        )
+
+    # 2. Project .plumbcode/config.json check
+    cfg_path = workspace / ".plumbcode" / "config.json"
+    if cfg_path.exists():
+        try:
+            json.loads(cfg_path.read_text(encoding="utf-8"))
+            config = load_config(workspace)
+            mode = "local-only" if config.local_only else "multi-provider"
+            checks.append(
+                DoctorCheck(
+                    category="config",
+                    name=".plumbcode/config.json",
+                    status="ok",
+                    detail=f"{mode}, order={', '.join(config.provider_order)}",
+                )
+            )
+        except (OSError, ValueError) as exc:
+            checks.append(
+                DoctorCheck(
+                    category="config",
+                    name=".plumbcode/config.json",
+                    status="error",
+                    detail=f"malformed config: {exc}",
+                )
+            )
+            config = load_config(workspace)
+    else:
+        config = load_config(workspace)
+        checks.append(
+            DoctorCheck(
+                category="config",
+                name=".plumbcode/config.json",
+                status="warn",
+                detail="not initialized (using defaults; run `plumbcode init` or `plumbcode wizard`)",
+            )
+        )
+
+    # 3. PlumbCenter providers.json + boolean-only keyring/DPAPI/env checks
+    pc_path = Path(providers_json) if providers_json else default_providers_path()
+    if pc_path.exists():
+        pc_data = load_plumbcenter_providers(pc_path)
+        if pc_data:
+            checks.append(
+                DoctorCheck(
+                    category="plumbcenter",
+                    name="providers.json",
+                    status="ok",
+                    detail=f"loaded {len(pc_data)} provider(s) from {pc_path}",
+                )
+            )
+            for vendor, entry in pc_data.items():
+                if entry.get("enabled") is False:
+                    checks.append(
+                        DoctorCheck(
+                            category="keyring",
+                            name=vendor,
+                            status="ok",
+                            detail="disabled in PlumbCenter",
+                        )
+                    )
+                    continue
+                if vendor == "ollama":
+                    url = entry.get("base_url") or "http://127.0.0.1:11434"
+                    if probe_endpoints:
+                        ok, detail = _probe_http_endpoint(f"{url.rstrip('/')}/api/tags")
+                        checks.append(
+                            DoctorCheck(
+                                category="endpoint",
+                                name="ollama",
+                                status="ok" if ok else "warn",
+                                detail=f"{url} — {detail}",
+                            )
+                        )
+                    else:
+                        checks.append(
+                            DoctorCheck(
+                                category="keyring",
+                                name="ollama",
+                                status="ok",
+                                detail="local provider (no API key required)",
+                            )
+                        )
+                    continue
+
+                has_key = has_plumbcenter_secret(
+                    vendor,
+                    home=pc_path.parent,
+                    keyring_module=keyring_module,
+                )
+                checks.append(
+                    DoctorCheck(
+                        category="keyring",
+                        name=vendor,
+                        status="ok" if has_key else "warn",
+                        detail="credential present" if has_key else "no keyring/DPAPI/env credential detected",
+                    )
+                )
+                if probe_endpoints and entry.get("base_url"):
+                    ok, detail = _probe_http_endpoint(entry["base_url"])
+                    checks.append(
+                        DoctorCheck(
+                            category="endpoint",
+                            name=vendor,
+                            status="ok" if ok else "warn",
+                            detail=f"{entry['base_url']} — {detail}",
+                        )
+                    )
+        else:
+            checks.append(
+                DoctorCheck(
+                    category="plumbcenter",
+                    name="providers.json",
+                    status="error",
+                    detail=f"file exists at {pc_path} but is empty or malformed JSON",
+                )
+            )
+    else:
+        checks.append(
+            DoctorCheck(
+                category="plumbcenter",
+                name="providers.json",
+                status="warn",
+                detail=f"not found at {pc_path} (optional; set PLUMBNOTE_HOME or run PlumbCenter)",
+            )
+        )
+
+    # 4. Provider CLI availability & quota/cooldown health
+    router = ProviderRouter(workspace, config=config)
+    statuses = router.list_statuses(check_availability=True)
+    any_ready = False
+    for row in statuses:
+        name = row["name"]
+        if not row["enabled"]:
+            checks.append(DoctorCheck("provider", name, "ok", "disabled"))
+        elif row["is_cooling_down"]:
+            checks.append(
+                DoctorCheck(
+                    "quota",
+                    name,
+                    "warn",
+                    f"cooling down ({row['seconds_until_available']}s remaining)",
+                )
+            )
+        elif row["is_available"]:
+            any_ready = True
+            checks.append(DoctorCheck("provider", name, "ok", "ready"))
+        else:
+            checks.append(
+                DoctorCheck(
+                    "provider",
+                    name,
+                    "warn",
+                    row.get("reason") or "unavailable",
+                )
+            )
+
+    if not any_ready:
+        checks.append(
+            DoctorCheck(
+                "routing",
+                "eligibility",
+                "warn",
+                "no configured provider is currently ready (install a CLI, start Ollama, or wait for cooldowns)",
+            )
+        )
+
+    return DoctorReport(workspace=str(workspace), checks=checks)
+
+
+def render_doctor_report(report: DoctorReport, use_color: bool = False) -> str:
+    """Render a DoctorReport as a structured Unicode/ASCII table."""
+    rows = [
+        [c.category, c.name, c.status.upper(), c.detail]
+        for c in report.checks
+    ]
+    summary = report.to_dict()["summary"]
+    title = (
+        f"PlumbCode doctor — {summary['ok']} ok, "
+        f"{summary['warn']} warn, {summary['error']} error"
+    )
+    return render_table(
+        ["Category", "Check", "Status", "Detail"],
+        rows,
+        title=title,
+        use_color=use_color,
+    )

@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Callable
 
 from plumbcode.checkpoint import CheckpointStore
+from plumbcode.hooks import run_hooks
+from plumbcode.ledger import LedgerEntry, LedgerStore
 from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
 from plumbcode.providers import ProviderRouter
 
@@ -21,10 +23,12 @@ class SessionEngine:
         workspace_dir: Path,
         router: ProviderRouter | None = None,
         store: CheckpointStore | None = None,
+        ledger: LedgerStore | None = None,
     ) -> None:
         self.workspace_dir = Path(workspace_dir)
         self.store = store or CheckpointStore(self.workspace_dir)
         self.router = router or ProviderRouter(self.workspace_dir)
+        self.ledger = ledger or LedgerStore(self.workspace_dir)
 
     def _provider_eligible(self, name: str, now: datetime | None = None) -> ProviderConfig | None:
         cfg = self.router.config.providers.get(name)
@@ -83,7 +87,52 @@ class SessionEngine:
         )
         self.store.refresh_workspace(checkpoint)
         self.store.save(checkpoint)
+        self.ledger.append(
+            LedgerEntry(
+                timestamp=_utc_now(),
+                session_id=checkpoint.session_id,
+                event_type="session_start",
+                provider=provider.name,
+                status="active",
+                reason=goal[:160],
+            )
+        )
         return checkpoint
+
+    def _run_configured_hooks(
+        self,
+        hook_name: str,
+        checkpoint: Checkpoint,
+        from_provider: str | None,
+        to_provider: str | None,
+        reason: str,
+    ) -> None:
+        commands = self.router.config.hooks.get(hook_name) or []
+        if not commands:
+            return
+        outcomes = run_hooks(
+            hook_name,
+            commands,
+            self.workspace_dir,
+            session_id=checkpoint.session_id,
+            from_provider=from_provider,
+            to_provider=to_provider,
+            reason=reason,
+        )
+        for out in outcomes:
+            self.ledger.append(
+                LedgerEntry(
+                    timestamp=_utc_now(),
+                    session_id=checkpoint.session_id,
+                    event_type="hook_run",
+                    provider=to_provider or from_provider,
+                    from_provider=from_provider,
+                    to_provider=to_provider,
+                    status="passed" if out.passed else "failed",
+                    reason=f"{hook_name}: {out.command}",
+                    duration_seconds=out.duration_seconds,
+                )
+            )
 
     def handover(
         self,
@@ -114,11 +163,20 @@ class SessionEngine:
             exclude.add(from_provider)
 
         next_provider = self._select_eligible(exclude=exclude)
+        to_name = next_provider.name if next_provider else None
+
+        self._run_configured_hooks(
+            "pre_handover",
+            checkpoint,
+            from_provider=from_provider,
+            to_provider=to_name,
+            reason=reason,
+        )
 
         event = HandoverEvent(
             timestamp=_utc_now(),
             from_provider=from_provider,
-            to_provider=next_provider.name if next_provider else None,
+            to_provider=to_name,
             reason=reason,
             cooldown_seconds=applied_cooldown,
         )
@@ -129,12 +187,50 @@ class SessionEngine:
             checkpoint.pause_reason = "All providers unavailable or cooling down"
             checkpoint.active_provider = None
             self.store.save(checkpoint)
+            self.ledger.append(
+                LedgerEntry(
+                    timestamp=_utc_now(),
+                    session_id=checkpoint.session_id,
+                    event_type="handover",
+                    from_provider=from_provider,
+                    to_provider=None,
+                    status="paused",
+                    reason=reason,
+                    cooldown_seconds=applied_cooldown,
+                )
+            )
+            self._run_configured_hooks(
+                "post_handover",
+                checkpoint,
+                from_provider=from_provider,
+                to_provider=None,
+                reason=reason,
+            )
             return checkpoint, None
 
         checkpoint.active_provider = next_provider.name
         checkpoint.status = "active"
         checkpoint.pause_reason = None
         self.store.save(checkpoint)
+        self.ledger.append(
+            LedgerEntry(
+                timestamp=_utc_now(),
+                session_id=checkpoint.session_id,
+                event_type="handover",
+                from_provider=from_provider,
+                to_provider=next_provider.name,
+                status="active",
+                reason=reason,
+                cooldown_seconds=applied_cooldown,
+            )
+        )
+        self._run_configured_hooks(
+            "post_handover",
+            checkpoint,
+            from_provider=from_provider,
+            to_provider=next_provider.name,
+            reason=reason,
+        )
         return checkpoint, next_provider
 
     def resume_session(
@@ -275,6 +371,16 @@ class SessionEngine:
             result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
             self._apply_provider_result(checkpoint, result)
             self.store.refresh_workspace(checkpoint)
+            self.ledger.append(
+                LedgerEntry(
+                    timestamp=_utc_now(),
+                    session_id=checkpoint.session_id,
+                    event_type="provider_run",
+                    provider=provider_name,
+                    status=result.status,
+                    reason=result.summary,
+                )
+            )
 
             _emit(
                 {
