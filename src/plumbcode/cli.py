@@ -14,9 +14,11 @@ from plumbcode.engine import SessionEngine
 from plumbcode.models import CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config
 from plumbcode.ui import (
+    render_handover_replay,
     render_handover_timeline,
     render_providers_table,
     render_status_panel,
+    render_streaming_event,
     supports_color,
 )
 from plumbcode.wizard import run_init_wizard
@@ -286,15 +288,79 @@ def _cmd_handover(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pick_session_interactive(store: CheckpointStore, use_color: bool) -> str | None:
+    sessions = store.list_sessions()
+    if not sessions:
+        return None
+    if len(sessions) == 1:
+        return sessions[0].session_id
+    print("Available PlumbCode sessions:")
+    for idx, cp in enumerate(sessions, start=1):
+        goal_preview = cp.goal[:60] + ("..." if len(cp.goal) > 60 else "")
+        print(f"  [{idx}] {cp.session_id} ({cp.status} @ {cp.active_provider or 'none'}) — {goal_preview}")
+    choice = input(f"Select session [1-{len(sessions)}, default {len(sessions)}]: ").strip()
+    if not choice:
+        return sessions[-1].session_id
+    try:
+        index = int(choice)
+        if 1 <= index <= len(sessions):
+            return sessions[index - 1].session_id
+    except ValueError:
+        pass
+    return sessions[-1].session_id
+
+
 def _cmd_resume(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
-    engine = SessionEngine(workspace)
-    checkpoint, provider, brief = engine.resume_session(
-        session_id=args.session,
-        provider_override=args.provider,
-    )
+    router = ProviderRouter(workspace)
+    engine = SessionEngine(workspace, router=router)
+    use_color = _use_color(args)
+
+    session_id = args.session
+    provider_override = args.provider
+    if getattr(args, "interactive", False):
+        try:
+            if not session_id:
+                session_id = _pick_session_interactive(engine.store, use_color=use_color)
+            if not provider_override:
+                statuses = router.list_statuses()
+                print(render_providers_table(statuses, local_only=router.config.local_only, use_color=use_color))
+                entered = input("Provider override (Enter to keep/auto-select): ").strip()
+                if entered:
+                    provider_override = entered
+        except (EOFError, KeyboardInterrupt):
+            print("\nInteractive resume cancelled.")
+            return 1
+
+    try:
+        checkpoint, provider, brief = engine.resume_session(
+            session_id=session_id,
+            provider_override=provider_override,
+        )
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    if getattr(args, "replay", False) or getattr(args, "interactive", False):
+        print(render_handover_replay(checkpoint, use_color=use_color))
+        print("")
+
     if provider:
         print(f"Resumed with provider {provider.name}")
+        if getattr(args, "run", False):
+            on_event = (
+                (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
+                if getattr(args, "stream", False)
+                else None
+            )
+            final_cp, _ = engine.run_with_handover(
+                checkpoint,
+                router.get_adapters(),
+                max_handovers=getattr(args, "max_handovers", 4),
+                on_event=on_event,
+            )
+            print(render_handover_timeline(final_cp, use_color=use_color))
+            return 0 if final_cp.status == "completed" else 1
         print(brief)
     else:
         print(f"Session remains paused: {checkpoint.pause_reason}")
@@ -305,6 +371,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     router = ProviderRouter(workspace)
     engine = SessionEngine(workspace, router=router)
+    use_color = _use_color(args)
     try:
         checkpoint = engine.store.load(args.session)
     except FileNotFoundError as exc:
@@ -322,15 +389,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
             hint += " Verify the workspace, then use `plumbcode resume`."
         print(hint, file=sys.stderr)
 
+    on_event = (
+        (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
+        if (not args.json and getattr(args, "stream", False))
+        else None
+    )
     final_cp, event_log = engine.run_with_handover(
         checkpoint,
         router.get_adapters(),
         max_handovers=args.max_handovers,
+        on_event=on_event,
     )
     if args.json:
         print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
     else:
-        print(render_handover_timeline(final_cp, use_color=_use_color(args)))
+        print(render_handover_timeline(final_cp, use_color=use_color))
     return 0 if final_cp.status == "completed" else 1
 
 
@@ -383,7 +456,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--non-interactive", action="store_true", help="Accept wizard defaults without prompting")
     p_init.set_defaults(func=_cmd_init)
 
-    p_wizard = sub.add_parser("wizard", help="Interactive setup wizard (reads ~/.plumbnote/providers.json)")
+    p_wizard = sub.add_parser(
+        "wizard",
+        help="Interactive setup wizard (reads ~/.plumbnote/providers.json or PLUMBNOTE_HOME)",
+    )
     p_wizard.add_argument("--plumbcenter-file", metavar="PATH", help="Path to PlumbCenter providers.json")
     p_wizard.add_argument("--non-interactive", action="store_true", help="Accept defaults without prompting")
     p_wizard.set_defaults(func=_cmd_wizard)
@@ -446,14 +522,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--no-limit", action="store_true")
     p_handover.set_defaults(func=_cmd_handover)
 
-    p_resume = sub.add_parser("resume", help="Resume a paused session")
+    p_resume = sub.add_parser("resume", help="Resume a paused session with optional handover replay")
     p_resume.add_argument("--session", metavar="ID")
     p_resume.add_argument("--provider", metavar="NAME")
+    p_resume.add_argument("--replay", action="store_true", help="Display full handover replay before resuming")
+    p_resume.add_argument("--interactive", action="store_true", help="Interactively pick session and provider with replay")
+    p_resume.add_argument("--run", action="store_true", help="Immediately execute the resumed session")
+    p_resume.add_argument("--stream", action="store_true", help="Stream live progress lines while running")
+    p_resume.add_argument("--max-handovers", type=int, default=4)
     p_resume.set_defaults(func=_cmd_resume)
 
     p_run = sub.add_parser("run", help="Run active session with automatic provider handover")
     p_run.add_argument("--session", metavar="ID")
     p_run.add_argument("--max-handovers", type=int, default=4)
+    p_run.add_argument("--stream", action="store_true", help="Stream live progress lines during execution")
     p_run.add_argument("--json", action="store_true")
     p_run.set_defaults(func=_cmd_run)
 

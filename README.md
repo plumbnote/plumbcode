@@ -118,8 +118,8 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode status` | Render structured session status panel with plan progress bar |
 | `plumbcode timeline` | Render visual chronological handover & command evidence timeline |
 | `plumbcode handover` | Hand the active session to the next eligible provider (or pause if none eligible) |
-| `plumbcode resume` | Resume a paused or active session at the first unfinished step |
-| `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--json`) |
+| `plumbcode resume` | Resume a paused session (`--replay`, `--interactive`, `--run`, `--stream`, `--provider`) |
+| `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
 Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `status`, `timeline`, `run`, and `demo` accept `--json`.
@@ -143,10 +143,12 @@ pytest -v
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows.
 
-## Release & Changelog
+## Release, Contributing & Security
 
 - See [CHANGELOG.md](CHANGELOG.md) for version history.
 - See [RELEASE.md](RELEASE.md) for the v1.0.0 release & packaging verification checklist.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and PR guidelines.
+- See [SECURITY.md](SECURITY.md) for secret isolation (`~/.plumbnote/providers.json` / `PLUMBNOTE_HOME`) and vulnerability reporting.
 
 ## License
 
