@@ -93,6 +93,14 @@ def run_subprocess(
             stderr=f"Command not found: {binary}",
             duration_seconds=round(time.monotonic() - start, 3),
         )
+    except OSError as exc:
+        binary = command[0] if command else ""
+        return SubprocessOutcome(
+            command=list(command),
+            exit_code=126,
+            stderr=f"Failed to execute {binary}: {exc}",
+            duration_seconds=round(time.monotonic() - start, 3),
+        )
 
     try:
         stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_seconds)

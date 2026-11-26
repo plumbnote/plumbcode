@@ -257,16 +257,40 @@ def _project_config_to_dict(self) -> dict:
     return _to_dict(self)
 
 ProjectConfig.to_dict = _project_config_to_dict
-ProjectConfig.from_dict = classmethod(lambda cls, data: cls(
-    provider_order=data.get("provider_order", []),
-    local_only=data.get("local_only", False),
-    providers={name: ProviderConfig.from_dict(config) for name, config in data.get("providers", {}).items()},
-    hooks={
-        str(k): [str(cmd) for cmd in v]
-        for k, v in (data.get("hooks") or {}).items()
-        if isinstance(v, list)
-    },
-))
+def _project_config_from_dict(cls, data: Any) -> ProjectConfig:
+    if not isinstance(data, dict):
+        return cls.default()
+    raw_order = data.get("provider_order", [])
+    order = [str(p) for p in raw_order] if isinstance(raw_order, list) else []
+    raw_providers = data.get("providers", {})
+    providers = (
+        {
+            str(name): ProviderConfig.from_dict(cfg)
+            for name, cfg in raw_providers.items()
+            if isinstance(cfg, dict)
+        }
+        if isinstance(raw_providers, dict)
+        else {}
+    )
+    raw_hooks = data.get("hooks")
+    hooks = (
+        {
+            str(k): [str(cmd) for cmd in v]
+            for k, v in raw_hooks.items()
+            if isinstance(v, list)
+        }
+        if isinstance(raw_hooks, dict)
+        else {}
+    )
+    return cls(
+        provider_order=order,
+        local_only=bool(data.get("local_only", False)),
+        providers=providers,
+        hooks=hooks,
+    )
+
+
+ProjectConfig.from_dict = classmethod(_project_config_from_dict)
 
 def _provider_result_to_dict(self) -> dict:
     return _to_dict(self)

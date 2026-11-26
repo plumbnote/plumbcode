@@ -229,3 +229,124 @@ class TestPreAndPostHandoverHooks:
         assert outcomes[0].exit_code == 2
         assert fake_key not in outcomes[0].stderr_tail
         assert "[REDACTED]" in outcomes[0].stderr_tail
+
+
+class TestPR7ReviewerRegressions:
+    def test_doctor_handles_malformed_config_json_and_non_dict_hooks(self, tmp_path: Path):
+        ws1 = tmp_path / "bad-json"
+        (ws1 / ".plumbcode").mkdir(parents=True)
+        (ws1 / ".plumbcode" / "config.json").write_text("{broken json", encoding="utf-8")
+        rep1 = run_doctor(ws1)
+        assert rep1.ok is False
+        assert any(c.category == "config" and c.status == "error" for c in rep1.checks)
+
+        ws2 = tmp_path / "non-dict-hooks"
+        (ws2 / ".plumbcode").mkdir(parents=True)
+        (ws2 / ".plumbcode" / "config.json").write_text(
+            json.dumps({"provider_order": ["claude-code"], "hooks": ["not-a-dict"]}),
+            encoding="utf-8",
+        )
+        rep2 = run_doctor(ws2)
+        assert rep2.ok is True
+
+    def test_doctor_probe_endpoints_handles_bad_port_gracefully(self, tmp_path: Path):
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        pc_file = tmp_path / "providers.json"
+        pc_file.write_text(
+            json.dumps(
+                {
+                    "providers": {
+                        "openai": {
+                            "enabled": True,
+                            "base_url": "https://example.invalid:99999",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        report = run_doctor(ws, providers_json=pc_file, probe_endpoints=True)
+        assert report.ok is True
+        ep_checks = [c for c in report.checks if c.category == "endpoint" and c.name == "openai"]
+        assert len(ep_checks) == 1
+        assert ep_checks[0].status == "warn"
+        assert "unreachable" in ep_checks[0].detail
+
+    def test_non_executable_hook_does_not_abort_handover(self, tmp_path: Path):
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        non_exec = ws / "not_executable.txt"
+        non_exec.write_text("plain text file, not a valid executable", encoding="utf-8")
+
+        cfg = ProjectConfig.default()
+        cfg.hooks = {"pre_handover": [f'"{non_exec}"']}
+        save_config(ws, cfg)
+
+        router = ProviderRouter(ws, config=cfg)
+        engine = SessionEngine(ws, router=router)
+        cp = engine.start_session(goal="Resilient hook handover", plan_steps=["Step 1"])
+        cp2, next_provider = engine.handover(
+            session_id=cp.session_id,
+            reason="quota",
+            cooldown_seconds=120,
+        )
+        assert next_provider is not None
+        assert next_provider.name == "codex"
+        assert cp2.active_provider == "codex"
+        summary = LedgerStore(ws).summarize(session_id=cp.session_id)
+        assert summary["hook_runs"] == 1
+        assert summary["handovers"] == 1
+
+    def test_unavailable_cli_skip_records_ledger_and_runs_hooks(self, tmp_path: Path):
+        ws = tmp_path / "repo"
+        ws.mkdir()
+        hook_log = ws / "skip_hooks.txt"
+        hook_script = ws / "log_skip.py"
+        hook_script.write_text(
+            "import os, pathlib\n"
+            f"with pathlib.Path({str(hook_log)!r}).open('a', encoding='utf-8') as f:\n"
+            "  f.write(os.environ.get('PLUMBCODE_HOOK', '') + '\\n')\n",
+            encoding="utf-8",
+        )
+
+        cfg = ProjectConfig.default()
+        cfg.hooks = {
+            "pre_handover": [f'"{sys.executable}" "{hook_script}"'],
+            "post_handover": [f'"{sys.executable}" "{hook_script}"'],
+        }
+        save_config(ws, cfg)
+
+        class MissingAdapter(ProviderAdapter):
+            name = "claude-code"
+            display_name = "Claude Code"
+
+            def check_available(self):
+                return False, "CLI not found"
+
+        class ReadyAdapter(ProviderAdapter):
+            name = "codex"
+            display_name = "Codex"
+
+            def check_available(self):
+                return True, ""
+
+            def execute(self, checkpoint, workspace_dir):
+                return ProviderResult(provider="codex", status="completed", summary="Done")
+
+        router = ProviderRouter(ws, config=cfg)
+        engine = SessionEngine(ws, router=router)
+        cp = engine.start_session(goal="Skip CLI with ledger and hooks", plan_steps=["Step 1"])
+        final_cp, _ = engine.run_with_handover(
+            cp,
+            {"claude-code": MissingAdapter(), "codex": ReadyAdapter()},
+        )
+        assert final_cp.status == "completed"
+        assert final_cp.active_provider == "codex"
+        assert hook_log.read_text(encoding="utf-8").splitlines() == [
+            "pre_handover",
+            "post_handover",
+        ]
+        summary = LedgerStore(ws).summarize(session_id=cp.session_id)
+        assert summary["handovers"] == 1
+        assert summary["hook_runs"] == 2

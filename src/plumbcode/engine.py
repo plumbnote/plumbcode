@@ -332,11 +332,19 @@ class SessionEngine:
                     unavailable_providers.add(provider_name)
                     skip_reason = f"Provider unavailable: {avail_reason or 'CLI not installed'}"
                     next_provider = self._select_eligible(exclude=unavailable_providers)
+                    to_name = next_provider.name if next_provider else None
+                    self._run_configured_hooks(
+                        "pre_handover",
+                        checkpoint,
+                        from_provider=provider_name,
+                        to_provider=to_name,
+                        reason=skip_reason,
+                    )
                     checkpoint.handover_history.append(
                         HandoverEvent(
                             timestamp=_utc_now(),
                             from_provider=provider_name,
-                            to_provider=next_provider.name if next_provider else None,
+                            to_provider=to_name,
                             reason=skip_reason,
                             cooldown_seconds=0,
                         )
@@ -345,18 +353,44 @@ class SessionEngine:
                         {
                             "event": "handover",
                             "from": provider_name,
-                            "to": next_provider.name if next_provider else None,
+                            "to": to_name,
                             "reason": skip_reason,
                         }
+                    )
+                    self.ledger.append(
+                        LedgerEntry(
+                            timestamp=_utc_now(),
+                            session_id=checkpoint.session_id,
+                            event_type="handover",
+                            from_provider=provider_name,
+                            to_provider=to_name,
+                            status="active" if next_provider else "paused",
+                            reason=skip_reason,
+                            cooldown_seconds=0,
+                        )
                     )
                     if next_provider is None:
                         checkpoint.status = "paused"
                         checkpoint.pause_reason = "All eligible providers are unavailable"
                         checkpoint.active_provider = None
                         self.store.save(checkpoint)
+                        self._run_configured_hooks(
+                            "post_handover",
+                            checkpoint,
+                            from_provider=provider_name,
+                            to_provider=None,
+                            reason=skip_reason,
+                        )
                         break
                     checkpoint.active_provider = next_provider.name
                     self.store.save(checkpoint)
+                    self._run_configured_hooks(
+                        "post_handover",
+                        checkpoint,
+                        from_provider=provider_name,
+                        to_provider=next_provider.name,
+                        reason=skip_reason,
+                    )
                     continue
 
             next_step = self.store.first_unfinished_step(checkpoint)

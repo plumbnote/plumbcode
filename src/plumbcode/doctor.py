@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from plumbcode.git_utils import capture_workspace_snapshot
+from plumbcode.models import ProjectConfig
 from plumbcode.plumbcenter import (
     default_providers_path,
     has_plumbcenter_secret,
@@ -72,7 +73,7 @@ def _probe_http_endpoint(url: str, timeout: float = 2.0) -> tuple[bool, str]:
         if exc.code in (401, 403, 404, 405):
             return True, f"reachable (HTTP {exc.code})"
         return False, f"HTTP {exc.code}"
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         return False, f"unreachable ({exc.__class__.__name__})"
 
 
@@ -113,7 +114,9 @@ def run_doctor(
     cfg_path = workspace / ".plumbcode" / "config.json"
     if cfg_path.exists():
         try:
-            json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if not isinstance(raw_cfg, dict):
+                raise ValueError("top-level JSON must be an object")
             config = load_config(workspace)
             mode = "local-only" if config.local_only else "multi-provider"
             checks.append(
@@ -124,7 +127,7 @@ def run_doctor(
                     detail=f"{mode}, order={', '.join(config.provider_order)}",
                 )
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
             checks.append(
                 DoctorCheck(
                     category="config",
@@ -133,9 +136,9 @@ def run_doctor(
                     detail=f"malformed config: {exc}",
                 )
             )
-            config = load_config(workspace)
+            config = ProjectConfig.default()
     else:
-        config = load_config(workspace)
+        config = ProjectConfig.default()
         checks.append(
             DoctorCheck(
                 category="config",
