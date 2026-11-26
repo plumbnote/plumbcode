@@ -80,9 +80,7 @@ def run_subprocess(
         "errors": "replace",
         "env": merged_env,
     }
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
+    if os.name != "nt":
         popen_kwargs["start_new_session"] = True
 
     try:
