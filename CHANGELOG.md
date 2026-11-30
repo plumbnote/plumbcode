@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-11-30
+
+### Added
+
+- One-line installers: `install.sh` (macOS / Linux / WSL / Git Bash) and `install.ps1` (Windows PowerShell 5.1+ and 7+). They prefer `pipx`, then `uv`, then a private virtualenv, and support `PLUMBCODE_REF` / `PLUMBCODE_SOURCE` / `PLUMBCODE_HOME` overrides.
+- CI job that runs both installers on Ubuntu, macOS, and Windows (including the no-pipx/uv venv fallback and Windows PowerShell 5.1).
+- `plumbcode doctor`: checks the Git workspace, `.plumbcode/config.json`, `~/.plumbnote/providers.json`, keyring/DPAPI/env credential presence (boolean only), provider CLI availability, cooldowns, and optional `--probe-endpoints` reachability (`--json` supported).
+- Local usage & handover ledger (`.plumbcode/ledger.jsonl`) and `plumbcode report --format text|json|markdown [--session ID] [--output PATH]`.
+- `hooks.pre_handover` / `hooks.post_handover` commands in `.plumbcode/config.json`, run without a shell, with `PLUMBCODE_*` metadata env vars, a timeout, and secret-redacted output.
+
+### Changed
+
+- `pyproject.toml` uses an SPDX `license = "MIT"` expression and `license-files` (setuptools >= 77), removing the deprecated license table and classifier.
+- README leads with install commands, badges, and docs for hooks and the ledger.
+
+### Fixed
+
+- `run_subprocess` returns exit code 126 instead of raising when a hook or provider binary exists but cannot be executed.
+- Malformed `.plumbcode/config.json` values no longer crash config loading or `doctor`.
+- Handover reasons containing `|` or newlines no longer break the Markdown report table.
+
 ## [1.0.0] - 2026-11-26
 
 ### Added
@@ -44,5 +65,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reproducible CSV parser handover demo with simulated quota limit and real `pytest` execution.
 - Initial README, assets, and unit tests for checkpoints, routing, and CLI/demo flows.
 
+[1.1.0]: https://github.com/stepan4002/plumbcode/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/stepan4002/plumbcode/compare/2d75a71...v1.0.0
 [0.1.0]: https://github.com/stepan4002/plumbcode/commit/2d75a71
