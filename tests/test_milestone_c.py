@@ -350,3 +350,20 @@ class TestPR7ReviewerRegressions:
         summary = LedgerStore(ws).summarize(session_id=cp.session_id)
         assert summary["handovers"] == 1
         assert summary["hook_runs"] == 2
+
+
+def test_markdown_report_escapes_pipes_and_newlines_in_reason(tmp_path: Path) -> None:
+    ledger = LedgerStore(tmp_path)
+    ledger.append(
+        LedgerEntry(
+            timestamp="2026-11-30T00:00:00+00:00",
+            session_id="s1",
+            event_type="handover",
+            from_provider="claude",
+            to_provider="codex",
+            reason="rate limit | retry\nlater",
+        )
+    )
+    row = [line for line in ledger.export_markdown().splitlines() if "`claude`" in line][0]
+    assert "rate limit \| retry later" in row
+    assert row.count(" | ") == 5  # 6 columns, the escaped pipe is not a separator

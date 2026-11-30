@@ -11,6 +11,11 @@ from typing import Any
 from plumbcode.checkpoint import redact_secrets
 
 
+def _md_cell(text: str) -> str:
+    """Keep free text (e.g. provider error output) from breaking a Markdown table row."""
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
 @dataclass
 class LedgerEntry:
     """One recorded session, provider execution, handover, or hook event."""
@@ -186,7 +191,7 @@ class LedgerStore:
                 lines.append(
                     f"| {ev['timestamp']} | `{ev['session_id']}` | "
                     f"`{ev['from_provider'] or '-'}` | `{ev['to_provider'] or 'paused'}` | "
-                    f"{ev['cooldown_seconds']}s | {ev['reason']} |"
+                    f"{ev['cooldown_seconds']}s | {_md_cell(ev['reason'])} |"
                 )
         else:
             lines.append("_(no handovers recorded yet)_")
