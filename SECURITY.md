@@ -16,8 +16,8 @@
 
 ## Untrusted Repositories
 
-- `plumbcode run` executes provider commands (`command` and `extra_args`) configured in `.plumbcode/config.json`.
-- Always inspect `.plumbcode/config.json` before running `plumbcode run` or `plumbcode resume --run` inside an untrusted Git checkout.
+- `plumbcode run` executes provider commands (`command` and `extra_args`) and `plumbcode handover` executes configured `hooks` (`pre_handover`, `post_handover`) from `.plumbcode/config.json`.
+- Always inspect `.plumbcode/config.json` before running `plumbcode run`, `plumbcode handover`, or `plumbcode resume --run` inside an untrusted Git checkout.
 
 ## Reporting a Vulnerability
 

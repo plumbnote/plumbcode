@@ -120,6 +120,8 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode handover` | Hand the active session to the next eligible provider (or pause if none eligible) |
 | `plumbcode resume` | Resume a paused session (`--replay`, `--interactive`, `--run`, `--stream`, `--provider`) |
 | `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
+| `plumbcode doctor` | Verify Git workspace, `~/.plumbnote/providers.json` (`PLUMBNOTE_HOME`), keyring credentials, and provider/quota health |
+| `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
 Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `status`, `timeline`, `run`, and `demo` accept `--json`.
