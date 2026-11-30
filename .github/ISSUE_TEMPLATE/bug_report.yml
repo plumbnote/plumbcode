@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in PlumbCode is broken or behaves unexpectedly.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`plumbcode doctor --json` output"
+      description: Secrets are never printed by doctor, but please double-check before pasting.
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: "`plumbcode --version`"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and shell
+      placeholder: e.g. Windows 11 / PowerShell 7, Ubuntu 24.04 / bash
+    validations:
+      required: true

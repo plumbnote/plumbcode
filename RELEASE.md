@@ -1,6 +1,6 @@
-# PlumbCode v1.0.0 Release Checklist
+# PlumbCode Release Checklist
 
-Use this checklist before tagging `v1.0.0` or publishing packages.
+Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
 
 ## 1. Automated Verification
 - [ ] Run the full test suite locally on a clean checkout:
@@ -15,7 +15,7 @@ Use this checklist before tagging `v1.0.0` or publishing packages.
   plumbcode demo --json
   plumbcode demo --local-only --json
   ```
-- [ ] Verify GitHub Actions CI (`ci.yml`) is 100% green on `main` across Ubuntu and Windows (Python 3.10, 3.11, 3.12).
+- [ ] Verify GitHub Actions CI (`ci.yml`) is 100% green on `main`: tests on Ubuntu and Windows (Python 3.10, 3.11, 3.12) and the one-line installer job on Ubuntu, macOS, and Windows.
 
 ## 2. Packaging & Install Smoke Test
 - [ ] Perform a non-editable install smoke test in a clean environment:
@@ -25,19 +25,19 @@ Use this checklist before tagging `v1.0.0` or publishing packages.
   .venv-smoke/Scripts/plumbcode --version
   .venv-smoke/Scripts/plumbcode demo --json
   ```
-- [ ] Confirm `pyproject.toml` version matches `plumbcode.__version__` (`1.0.0`).
+- [ ] Confirm `pyproject.toml` version matches `plumbcode.__version__`.
 - [ ] Confirm zero third-party runtime dependencies are required.
 
 ## 3. Documentation & Privacy Scrub
 - [ ] Audit `README.md`, `CHANGELOG.md`, `RELEASE.md`, `pyproject.toml`, and `tests/` for any local user paths, personal emails, API keys, or private tokens.
-- [ ] Verify `LICENSE` (MIT) and `CHANGELOG.md` are up to date for `1.0.0`.
+- [ ] Verify `LICENSE` (MIT) and `CHANGELOG.md` are up to date for the new version.
 - [ ] Confirm `.gitignore` excludes `.plumbcode/`, `.pytest_cache/`, `dist/`, `build/`, and `*.egg-info/`.
 
 ## 4. Tag & GitHub Release
 - [ ] Confirm `main` is fast-forwarded and clean (`git status` empty).
 - [ ] Create annotated tag and push:
   ```bash
-  git tag -a v1.0.0 -m "PlumbCode v1.0.0"
-  git push origin v1.0.0
+  git tag -a vX.Y.Z -m "PlumbCode vX.Y.Z"
+  git push origin vX.Y.Z
   ```
-- [ ] Publish the GitHub Release using the `1.0.0` notes from `CHANGELOG.md`.
+- [ ] Publish the GitHub Release using the matching notes from `CHANGELOG.md`.

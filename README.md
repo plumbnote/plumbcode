@@ -2,11 +2,40 @@
 
 # PlumbCode
 
-**Multi-provider AI coding handover CLI for a shared Git workspace.**
+[![CI](https://github.com/stepan4002/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/stepan4002/plumbcode/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/stepan4002/plumbcode)](https://github.com/stepan4002/plumbcode/releases)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
+
+**Never lose a coding session to a rate limit again.** PlumbCode hands your task from Claude Code to Codex, Kimi Code, OpenCode, or a local Ollama model the moment one hits its usage limit, in the same Git working tree, with the goal, plan, diff, and failing-test evidence intact.
+
+### Install
+
+**macOS / Linux / WSL**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.sh | sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.ps1 | iex
+```
+
+Then, inside any Git repo:
+
+```bash
+plumbcode wizard     # pick your provider order (auto-detects PlumbCenter)
+plumbcode demo       # watch a real quota handover end-to-end, no accounts needed
+```
+
+The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. Pin a version with `PLUMBCODE_REF=v1.1.0`. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode**, and a local **Ollama** model. When the active provider hits a usage or rate limit, PlumbCode places it on cooldown, captures an atomic checkpoint (goal, plan, git diff, changed files, and test evidence), and hands the session to the next eligible provider in the same Git working tree.
 
-**Project status · Production 1.0.0 CLI.** Zero third-party runtime dependencies, real subprocess provider adapters, structured quota/rate-limit signal detection, interactive setup wizard with PlumbCenter integration, and a reproducible end-to-end handover demo.
+**Project status · Production 1.1 CLI.** Zero third-party runtime dependencies, real subprocess provider adapters, structured quota/rate-limit signal detection, interactive setup wizard with PlumbCenter integration, `doctor` health checks, a local usage & handover ledger, pre/post-handover hooks, and a reproducible end-to-end handover demo.
 
 ![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](assets/handover.gif)
 
@@ -30,14 +59,21 @@ Imagine you ask Claude Code to fix a parser that drops the last row of a CSV fil
 
 ## Quickstart
 
+After [installing](#install):
+
+```bash
+plumbcode --version
+plumbcode wizard          # interactive setup (reads ~/.plumbnote/providers.json if present)
+plumbcode doctor          # check git, config, credentials, and which provider CLIs are on PATH
+plumbcode demo            # run the reproducible CSV EOF quota-handover demo
+```
+
+From source instead (for development):
+
 ```bash
 git clone https://github.com/stepan4002/plumbcode.git
 cd plumbcode
 pip install -e ".[dev]"
-
-plumbcode --version
-plumbcode wizard          # interactive setup (reads ~/.plumbnote/providers.json if present)
-plumbcode demo            # run the reproducible CSV EOF quota-handover demo
 ```
 
 The demo uses **simulated providers** (no accounts or API calls); the Git repository and `pytest` runs are real.
@@ -136,6 +172,31 @@ Project configuration lives at `.plumbcode/config.json`:
 
 Cooldown timestamps persist in `.plumbcode/provider_state.json`. Atomic session checkpoints live under `.plumbcode/checkpoints/`.
 
+### Handover hooks
+
+Run your own commands around every handover, for example to post to chat, snapshot the branch, or run a linter before the next agent starts:
+
+```json
+{
+  "hooks": {
+    "pre_handover": ["git stash list"],
+    "post_handover": ["python scripts/notify.py"]
+  }
+}
+```
+
+Hooks run in the workspace without a shell, time out after 30 seconds, get `PLUMBCODE_HOOK`, `PLUMBCODE_SESSION_ID`, `PLUMBCODE_FROM_PROVIDER`, `PLUMBCODE_TO_PROVIDER`, and `PLUMBCODE_HANDOVER_REASON` in their environment, and have their output secret-redacted before it is logged.
+
+### Usage & handover ledger
+
+Every session start, provider run, handover, and hook run is appended to `.plumbcode/ledger.jsonl`. Summarize it with:
+
+```bash
+plumbcode report                                   # text summary
+plumbcode report --format markdown --output report.md
+plumbcode report --format json --session <ID>
+```
+
 ## Running tests & CI
 
 ```bash
@@ -143,19 +204,15 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows, and runs both one-line installers on Ubuntu, macOS, and Windows (including Windows PowerShell 5.1).
 
 ## Release, Contributing & Security
 
 - See [CHANGELOG.md](CHANGELOG.md) for version history.
-- See [RELEASE.md](RELEASE.md) for the v1.0.0 release & packaging verification checklist.
+- See [RELEASE.md](RELEASE.md) for the release & packaging verification checklist.
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and PR guidelines.
 - See [SECURITY.md](SECURITY.md) for secret isolation (`~/.plumbnote/providers.json` / `PLUMBNOTE_HOME`) and vulnerability reporting.
 
 ## License
 
 MIT License — see [LICENSE](LICENSE).
-
-## Repository topics
-
-`ai-coding` · `coding-agent` · `multi-provider` · `agent-handoff` · `llm-orchestration` · `claude-code` · `openai-codex` · `kimi-code` · `opencode` · `ollama` · `local-llm` · `cli`

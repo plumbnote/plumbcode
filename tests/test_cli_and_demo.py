@@ -649,7 +649,7 @@ class TestCLIUX:
         with pytest.raises(SystemExit) as exc:
             main(["--version"])
         assert exc.value.code == 0
-        assert capsys.readouterr().out.strip() == "plumbcode 1.0.0"
+        assert capsys.readouterr().out.strip() == "plumbcode 1.1.0"
 
     def test_timeline_text_and_json(self, git_workspace: Path, capsys):
         base = ["--workspace", str(git_workspace)]
