@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 from pathlib import Path
 import tempfile
 
@@ -14,9 +13,6 @@ from plumbcode.models import (
     CommandOutcome,
     HandoverEvent,
     PlanStep,
-    ProviderConfig,
-    ProviderResult,
-    ProviderState,
     WorkspaceSnapshot,
 )
 
@@ -313,3 +309,25 @@ class TestCheckpointStoreRefreshWorkspace:
             ckpt = store.create(goal="g", plan_steps=["s1"])
             updated = store.refresh_workspace(ckpt)
             assert updated.workspace.branch == ""
+
+
+def test_snapshot_handles_non_ascii_diff(tmp_path: Path) -> None:
+    import subprocess
+
+    from plumbcode.git_utils import capture_workspace_snapshot
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)
+
+    git("init")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    target = tmp_path / "notes.txt"
+    target.write_text("start\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "init")
+    target.write_text("start\nκαλημέρα — 日本語 ✓\n", encoding="utf-8")
+
+    snapshot = capture_workspace_snapshot(tmp_path)
+    assert "notes.txt" in snapshot.changed_files
+    assert "日本語" in snapshot.diff_excerpt

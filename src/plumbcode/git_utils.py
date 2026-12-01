@@ -33,7 +33,9 @@ def capture_workspace_snapshot(
                 ["git"] + args,
                 cwd=workspace_dir,
                 capture_output=True,
-                text=True,
+                # Git emits UTF-8; the Windows locale codec would crash on non-ASCII diffs.
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             return result.stdout.strip() if strip_leading else result.stdout.rstrip("\r\n")
