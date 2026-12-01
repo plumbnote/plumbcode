@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -44,6 +44,8 @@ jobs:
         run: |
           python -m venv /tmp/plumbcode-smoke
           /tmp/plumbcode-smoke/bin/pip install --no-deps dist/*.whl
+          # demo runs `python -m pytest` inside the venv it is installed in
+          /tmp/plumbcode-smoke/bin/pip install pytest
           /tmp/plumbcode-smoke/bin/plumbcode --version
           /tmp/plumbcode-smoke/bin/plumbcode demo --json
 
@@ -60,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
