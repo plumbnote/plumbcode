@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `plumbcode demo` now runs on a plain install: its throwaway test suite uses stdlib `unittest` instead of pytest (which the installers do not install), and its initial commit no longer needs a configured git identity.
+- Workspace snapshots read git output as UTF-8, so non-ASCII diffs no longer crash on Windows.
+
+### Changed
+
+- Removed unused imports; added `.gitleaks.toml` and a broader `.gitignore`.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added
@@ -65,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reproducible CSV parser handover demo with simulated quota limit and real `pytest` execution.
 - Initial README, assets, and unit tests for checkpoints, routing, and CLI/demo flows.
 
+[Unreleased]: https://github.com/stepan4002/plumbcode/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/stepan4002/plumbcode/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/stepan4002/plumbcode/compare/2d75a71...v1.0.0
 [0.1.0]: https://github.com/stepan4002/plumbcode/commit/2d75a71

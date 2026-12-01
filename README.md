@@ -73,10 +73,15 @@ From source instead (for development):
 ```bash
 git clone https://github.com/stepan4002/plumbcode.git
 cd plumbcode
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
+pytest -q
 ```
 
-The demo uses **simulated providers** (no accounts or API calls); the Git repository and `pytest` runs are real.
+The demo uses **simulated providers** (no accounts or API calls); the Git repository and the test runs are real.
+
+PlumbCode itself never needs an API key. Each provider CLI (`claude`, `codex`, `kimi`, `opencode`, `ollama`) keeps its own login; PlumbCode only decides which one to run and what to tell it.
 
 Use `plumbcode demo --json` for machine-readable output, `--local-only` to route strictly to local Ollama, or `--keep --dir /path/to/dir` to inspect the generated demo repository afterward.
 
@@ -90,6 +95,8 @@ plumbcode wizard --non-interactive     # accept the defaults, for scripts
 The wizard asks for local-only mode, the provider fallback order, a default cooldown (900 seconds unless you have changed it), and the Ollama model, then saves `.plumbcode/config.json` and prints the provider table. Run it again at any time: it starts from your existing config, and a blank answer keeps the current value. `init --wizard` refuses to touch an existing config unless you add `--force`.
 
 ## PlumbCenter integration (`~/.plumbnote/providers.json`)
+
+PlumbCenter is an optional companion tool from the same Plumbnote family that keeps a list of your AI providers in `~/.plumbnote/providers.json` and their API keys in the OS keyring. You do not need it: without that file the wizard simply asks for your provider order.
 
 If you use **PlumbCenter**, `plumbcode wizard` (or `plumbcode init --wizard`) automatically reads `~/.plumbnote/providers.json` to detect your configured providers (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Z.ai, Ollama, Kilo) and recommend an optimal PlumbCode fallback order and local Ollama model. Use `--plumbcenter-file PATH` to read a different file.
 
@@ -113,12 +120,12 @@ Session 2026-11-25T23-48-50-083183+00-00
 Goal: Fix CSV parser dropping the final row when input has no trailing newline
 
   ● Start ─► claude-code
-  ├─ [2026-11-26 00:48:51] [FAILED] python -m pytest -q tests/test_csv.py -k final_row
-  │    >       assert len(rows) == 2, f"expected 2 rows, got {len(rows)}"
+  ├─ [2026-11-26 00:48:51] [FAILED] python -m unittest -q tests/test_csv.py -k final_row
+  │    AssertionError: 1 != 2 : expected 2 rows, got 1
   ├─ [2026-11-26 00:48:52] Handover claude-code → codex
   │    Reason: Usage window exhausted after reproducing failing test
   │    Cooldown: 15m 0s
-  ├─ [2026-11-26 00:48:53] [PASSED] python -m pytest -q tests/test_csv.py
+  ├─ [2026-11-26 00:48:53] [PASSED] python -m unittest -q tests/test_csv.py
   │    exit 0
   └─ Current: [COMPLETED] @ codex
 ```
@@ -195,6 +202,41 @@ Every session start, provider run, handover, and hook run is appended to `.plumb
 plumbcode report                                   # text summary
 plumbcode report --format markdown --output report.md
 plumbcode report --format json --session <ID>
+```
+
+### Environment variables
+
+All optional. PlumbCode has no `.env` file; it reads these from the process environment.
+
+| Variable | Used by | Effect |
+| --- | --- | --- |
+| `PLUMBNOTE_HOME` | `wizard`, `doctor` | Directory holding `providers.json` (default `~/.plumbnote`) |
+| `OLLAMA_HOST` | Ollama adapter | Ollama server URL for the availability probe (default `http://127.0.0.1:11434`) |
+| `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never read or logged) when reporting PlumbCenter credentials |
+| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install, alternate pip source, venv location for the fallback install |
+
+## Project structure
+
+```text
+src/plumbcode/
+  cli.py          argparse entry point for every `plumbcode` command
+  engine.py       session lifecycle: start, run with automatic handover, resume, pause
+  models.py       dataclasses for config, checkpoints, provider results (JSON round-trip)
+  providers.py    provider adapters (claude, codex, kimi, opencode, ollama) and the fallback router
+  quota.py        rate-limit / usage-limit detection and retry-after parsing
+  checkpoint.py   atomic checkpoint store, handover brief, secret redaction
+  runner.py       subprocess runner with timeouts and process-tree kill
+  git_utils.py    branch / changed files / diff snapshot of the workspace
+  hooks.py        pre/post-handover hooks
+  ledger.py       usage & handover ledger and `report` exports
+  doctor.py       `doctor` health checks
+  plumbcenter.py  optional PlumbCenter import (metadata only, never secrets)
+  wizard.py       interactive setup
+  ui.py           dependency-free tables, panels and timeline rendering
+  demo.py         self-contained handover demo with simulated providers
+tests/            pytest suite (no network, no real provider accounts)
+install.sh, install.ps1   one-line installers
 ```
 
 ## Running tests & CI
