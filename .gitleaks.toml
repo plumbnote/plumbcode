@@ -1,0 +1,7 @@
+# Secret-scan config: `gitleaks git --log-opts="--all" .`
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake sk-proj-* keys that the redaction tests feed in on purpose"
+regexes = ['''sk-proj-(LedgerSecretTest|BoundaryCutKey)[0-9A-Za-z]*''']
