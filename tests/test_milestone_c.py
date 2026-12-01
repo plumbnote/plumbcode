@@ -365,5 +365,5 @@ def test_markdown_report_escapes_pipes_and_newlines_in_reason(tmp_path: Path) ->
         )
     )
     row = [line for line in ledger.export_markdown().splitlines() if "`claude`" in line][0]
-    assert "rate limit \| retry later" in row
+    assert r"rate limit \| retry later" in row
     assert row.count(" | ") == 5  # 6 columns, the escaped pipe is not a separator

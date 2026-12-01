@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -15,7 +14,7 @@ from plumbcode.checkpoint import CheckpointStore
 from plumbcode.cli import main
 from plumbcode.engine import SessionEngine
 from plumbcode.models import CommandOutcome, ProjectConfig, ProviderConfig, ProviderResult
-from plumbcode.plumbcenter import load_plumbcenter_providers, recommend_plumbcode_config
+from plumbcode.plumbcenter import load_plumbcenter_providers
 from plumbcode.providers import OllamaAdapter, ProviderAdapter, ProviderRouter
 from plumbcode.quota import detect_quota_signal
 from plumbcode.runner import SubprocessOutcome

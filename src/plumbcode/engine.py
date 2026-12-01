@@ -7,7 +7,7 @@ from typing import Callable
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.hooks import run_hooks
 from plumbcode.ledger import LedgerEntry, LedgerStore
-from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
+from plumbcode.models import Checkpoint, HandoverEvent, ProviderConfig, ProviderResult
 from plumbcode.providers import ProviderRouter
 
 

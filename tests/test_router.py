@@ -7,13 +7,9 @@ import json
 import tempfile
 from pathlib import Path
 
-import pytest
 
 from plumbcode.models import (
-    CommandOutcome,
     ProviderConfig,
-    ProviderResult,
-    ProviderState,
     ProjectConfig,
 )
 from plumbcode.providers import (
@@ -146,7 +142,7 @@ class TestIsCoolingDown:
             workspace = Path(tmpdir)
             router = ProviderRouter(workspace)
             now = datetime.datetime.now(datetime.timezone.utc)
-            state = router.mark_rate_limited(
+            router.mark_rate_limited(
                 "codex",
                 reason="quota exceeded",
                 cooldown_seconds=300,

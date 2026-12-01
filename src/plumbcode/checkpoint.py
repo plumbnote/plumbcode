@@ -9,7 +9,6 @@ from pathlib import Path
 from .models import (
     Checkpoint,
     CommandOutcome,
-    HandoverEvent,
     PlanStep,
     WorkspaceSnapshot,
 )
