@@ -255,6 +255,19 @@ class TestDemoEndToEnd:
         summary = json.loads(capsys.readouterr().out)
         assert summary["tests_passed"] is True
 
+    def test_demo_needs_no_git_identity_or_pytest(self, tmp_path: Path, monkeypatch):
+        # Fresh machines often have no git user.name/email; installer venvs have no pytest.
+        empty = tmp_path / "empty.gitconfig"
+        empty.write_text("", encoding="utf-8")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+            monkeypatch.delenv(var, raising=False)
+        summary = run_demo(as_json=True)
+        assert summary["status"] == "completed"
+        commands = [o["command"] for o in summary["checkpoint"]["command_outcomes"]]
+        assert commands and all("-m unittest" in c and "pytest" not in c for c in commands)
+
 
 class TestDemoPauseOnCooldown:
     def test_local_only_pauses_when_ollama_cooling(self, tmp_path: Path):

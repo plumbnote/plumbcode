@@ -120,24 +120,27 @@ def parse_csv(text: str) -> list[list[str]]:
     return rows
 '''
 
-INITIAL_TEST_CSV = r'''from src.csv_reader import parse_csv
+# Stdlib unittest, so the demo runs in any install (pytest is not a dependency).
+INITIAL_TEST_CSV = r'''import unittest
+
+from src.csv_reader import parse_csv
 
 
-def test_basic_rows():
-    assert parse_csv("a,b\n1,2\n") == [["a", "b"], ["1", "2"]]
+class CsvReaderTests(unittest.TestCase):
+    def test_basic_rows(self):
+        self.assertEqual(parse_csv("a,b\n1,2\n"), [["a", "b"], ["1", "2"]])
 
-
-def test_quoted_fields():
-    assert parse_csv('h,"a,b"\n1,2\n') == [["h", "a,b"], ["1", "2"]]
+    def test_quoted_fields(self):
+        self.assertEqual(parse_csv('h,"a,b"\n1,2\n'), [["h", "a,b"], ["1", "2"]])
 '''
 
-REGRESSION_TEST = '''
+REGRESSION_TEST = r'''
 
-def test_final_row_without_newline():
-    """Regression: file without trailing newline must keep the final row."""
-    rows = parse_csv("header,val\\nrow1,a")
-    assert len(rows) == 2, f"expected 2 rows, got {len(rows)}"
-    assert rows[-1] == ["row1", "a"]
+    def test_final_row_without_newline(self):
+        """Regression: file without trailing newline must keep the final row."""
+        rows = parse_csv("header,val\nrow1,a")
+        self.assertEqual(len(rows), 2, f"expected 2 rows, got {len(rows)}")
+        self.assertEqual(rows[-1], ["row1", "a"])
 '''
 
 
@@ -145,8 +148,8 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _run_pytest(workspace_dir: Path, args: list[str]) -> CommandOutcome:
-    cmd = [sys.executable, "-m", "pytest", *args]
+def _run_tests(workspace_dir: Path, args: list[str]) -> CommandOutcome:
+    cmd = [sys.executable, "-m", "unittest", *args]
     completed = subprocess.run(
         cmd,
         cwd=workspace_dir,
@@ -156,9 +159,9 @@ def _run_pytest(workspace_dir: Path, args: list[str]) -> CommandOutcome:
     tail = (completed.stdout + completed.stderr)[-2000:]
     status = "passed" if completed.returncode == 0 else "failed"
     summary = f"exit {completed.returncode}"
-    if status == "failed" and "AssertionError" in tail:
+    if status == "failed":
         for line in tail.splitlines():
-            if "expected" in line.lower() or "got" in line.lower():
+            if line.startswith("AssertionError"):
                 summary = line.strip()
                 break
     return CommandOutcome(
@@ -187,8 +190,13 @@ def _init_demo_repo(demo_dir: Path) -> None:
     (demo_dir / "src" / "csv_reader.py").write_text(CSV_READER_SOURCE, encoding="utf-8")
     (demo_dir / "tests" / "test_csv.py").write_text(INITIAL_TEST_CSV, encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=demo_dir, capture_output=True, check=True)
+    # Throwaway repo: don't depend on (or change) the user's git identity or signing setup.
     subprocess.run(
-        ["git", "commit", "-m", "Add CSV parser with passing newline-terminated tests"],
+        [
+            "git", "-c", "user.name=PlumbCode Demo", "-c", "user.email=demo@plumbcode.invalid",
+            "-c", "commit.gpgsign=false",
+            "commit", "-m", "Add CSV parser with passing newline-terminated tests",
+        ],
         cwd=demo_dir,
         capture_output=True,
         check=True,
@@ -223,7 +231,7 @@ class SimulatedClaudeCodeAdapter(ProviderAdapter):
             content = content.rstrip() + REGRESSION_TEST
             test_path.write_text(content, encoding="utf-8")
 
-        outcome = _run_pytest(
+        outcome = _run_tests(
             workspace_dir,
             ["-q", "tests/test_csv.py", "-k", "final_row"],
         )
@@ -260,7 +268,7 @@ class SimulatedCodexAdapter(ProviderAdapter):
     def execute(self, checkpoint: Checkpoint, workspace_dir: Path) -> ProviderResult:
         reader = workspace_dir / "src" / "csv_reader.py"
         reader.write_text(CSV_READER_FIXED, encoding="utf-8")
-        outcome = _run_pytest(workspace_dir, ["-q", "tests/test_csv.py"])
+        outcome = _run_tests(workspace_dir, ["-q", "tests/test_csv.py"])
         return ProviderResult(
             provider=self.name,
             status="completed" if outcome.status == "passed" else "failed",
@@ -335,7 +343,7 @@ def run_demo(
             suite_runs = [
                 o
                 for o in checkpoint.command_outcomes
-                if "pytest" in o.command and "-k" not in o.command
+                if "unittest" in o.command and "-k" not in o.command
             ]
             if suite_runs:
                 tests_passed = suite_runs[-1].status == "passed" and checkpoint.status == "completed"

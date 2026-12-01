@@ -44,8 +44,7 @@ jobs:
         run: |
           python -m venv /tmp/plumbcode-smoke
           /tmp/plumbcode-smoke/bin/pip install --no-deps dist/*.whl
-          # demo runs `python -m pytest` inside the venv it is installed in
-          /tmp/plumbcode-smoke/bin/pip install pytest
+          # No pytest here on purpose: the demo must run on a bare install.
           /tmp/plumbcode-smoke/bin/plumbcode --version
           /tmp/plumbcode-smoke/bin/plumbcode demo --json
 
