@@ -255,6 +255,11 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `pl
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and PR guidelines.
 - See [SECURITY.md](SECURITY.md) for secret isolation (`~/.plumbnote/providers.json` / `PLUMBNOTE_HOME`) and vulnerability reporting.
 
+## More from Plumbnote
+
+- **[PlumbCheck](https://github.com/stepan4002/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
+- All projects: [github.com/stepan4002](https://github.com/stepan4002) · [plumbnote.com](https://plumbnote.com)
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).
