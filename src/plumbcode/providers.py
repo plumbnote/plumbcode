@@ -35,13 +35,22 @@ def _state_file(workspace_dir: Path) -> Path:
     return Path(workspace_dir) / ".plumbcode" / STATE_PATH
 
 
+def read_json(path: Path, recover: str) -> object:
+    """Load a JSON state file; on corruption raise a ValueError naming the file and the way out."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc}). {recover}") from exc
+
+
 def load_config(workspace_dir: Path) -> ProjectConfig:
     """Load project config from <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
     if config_path.exists():
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return ProjectConfig.from_dict(data)
+        return ProjectConfig.from_dict(
+            read_json(config_path, "Fix it, or delete it and run `plumbcode init`.")
+        )
     return ProjectConfig.default()
 
 
@@ -60,8 +69,9 @@ def load_provider_state(workspace_dir: Path) -> dict[str, ProviderState]:
     """Load provider state from <workspace_dir>/.plumbcode/provider_state.json."""
     state_path = _state_file(workspace_dir)
     if state_path.exists():
-        with open(state_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = read_json(state_path, "Delete it to reset provider cooldowns.")
+        if not isinstance(data, dict):
+            return {}
         return {name: ProviderState.from_dict(state) for name, state in data.items()}
     return {}
 

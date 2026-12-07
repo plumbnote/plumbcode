@@ -164,8 +164,14 @@ class CheckpointStore:
         if not path.exists():
             raise FileNotFoundError(f"Checkpoint not found: {session_id}")
 
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{path} is not valid JSON ({exc}). "
+                "Pick another session with `plumbcode history` and `plumbcode resume --session ID`."
+            ) from exc
 
         return Checkpoint.from_dict(data)
 

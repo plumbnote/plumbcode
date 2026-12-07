@@ -325,7 +325,7 @@ class TestPR5ReviewerRegressions:
         capsys.readouterr()
         rc = main(["--workspace", str(ws), "resume", "--provider", "does-not-exist"])
         assert rc == 1
-        assert "Unknown provider" in capsys.readouterr().out
+        assert "Unknown provider" in capsys.readouterr().err
 
     def test_resume_run_does_not_rerun_completed_session(
         self, tmp_path: Path, monkeypatch, capsys

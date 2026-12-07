@@ -341,3 +341,130 @@ def test_checkpoint_survives_a_crash_during_save(tmp_path: Path, monkeypatch):
     assert recovered.goal == "original goal"
     json.loads((tmp_path / ".plumbcode" / "checkpoints" / f"{cp.session_id}.json").read_text(encoding="utf-8"))
     assert [s.session_id for s in CheckpointStore(tmp_path).list_sessions()] == [cp.session_id]
+
+
+# ── CLI: history, recovery, error UX ─────────────────────────────────────────
+
+from plumbcode.cli import main  # noqa: E402
+from plumbcode.doctor import run_doctor  # noqa: E402
+from plumbcode.ui import _short_command  # noqa: E402
+
+
+def _ws(tmp_path: Path) -> list[str]:
+    base = ["--no-color", "--workspace", str(tmp_path)]
+    assert main(base + ["init"]) == 0
+    return base
+
+
+def test_history_lists_sessions_newest_first(tmp_path: Path, capsys):
+    base = _ws(tmp_path)
+    assert main(base + ["history"]) == 0
+    assert "No sessions yet" in capsys.readouterr().out
+    main(base + ["start", "--goal", "First goal", "--plan", "a"])
+    main(base + ["start", "--goal", "Second goal", "--plan", "a", "--plan", "b"])
+    capsys.readouterr()
+    assert main(base + ["history", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["goal"] for r in rows] == ["Second goal", "First goal"]
+    assert rows[0]["plan_total"] == 2 and rows[0]["status"] == "active"
+    assert main(base + ["history"]) == 0
+    out = capsys.readouterr().out
+    assert "First goal" in out and "Second goal" in out and "ACTIVE" in out
+
+
+def test_resume_refuses_an_ineligible_provider_instead_of_swapping_it(tmp_path: Path, capsys):
+    base = _ws(tmp_path)
+    main(base + ["start", "--goal", "g"])
+    main(base + ["config", "--cooldown", "codex", "600"])
+    capsys.readouterr()
+    assert main(base + ["resume", "--provider", "codex"]) == 1
+    err = capsys.readouterr().err
+    assert "not eligible" in err and "cooling down" in err
+    assert CheckpointStore(tmp_path).load().active_provider == "claude-code"
+
+    assert main(base + ["config", "--clear-cooldown", "codex"]) == 0
+    assert main(base + ["resume", "--provider", "codex"]) == 0
+    assert CheckpointStore(tmp_path).load().active_provider == "codex"
+
+
+def test_config_verify_command_round_trips(tmp_path: Path):
+    base = _ws(tmp_path)
+    assert main(base + ["config", "--verify", "pytest -q"]) == 0
+    assert ProviderRouter(tmp_path).config.verify_command == "pytest -q"
+    assert main(base + ["config", "--verify", ""]) == 0
+    assert ProviderRouter(tmp_path).config.verify_command == ""
+
+
+@pytest.mark.parametrize("victim", ["config.json", "provider_state.json", "checkpoint"])
+def test_corrupt_state_gives_an_actionable_error_not_a_traceback(tmp_path: Path, capsys, victim):
+    base = _ws(tmp_path)
+    main(base + ["start", "--goal", "older session"])
+    older = CheckpointStore(tmp_path).load().session_id
+    main(base + ["start", "--goal", "newer session"])
+    newer = CheckpointStore(tmp_path).load().session_id
+    state_dir = tmp_path / ".plumbcode"
+    path = state_dir / "checkpoints" / f"{newer}.json" if victim == "checkpoint" else state_dir / victim
+    path.write_text('{"truncated": ', encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(base + ["resume"]) == 2
+    err = capsys.readouterr().err
+    assert "plumbcode: error:" in err and path.name in err and "not valid JSON" in err
+
+    if victim == "checkpoint":
+        # Recovery: the other session is still listed and resumable.
+        assert main(base + ["history", "--json"]) == 0
+        assert [r["session_id"] for r in json.loads(capsys.readouterr().out)] == [older]
+        assert main(base + ["resume", "--session", older]) == 0
+        report = run_doctor(tmp_path)
+        sessions = next(c for c in report.checks if c.category == "sessions")
+        assert sessions.status == "warn" and f"{newer}.json" in sessions.detail
+
+
+def test_ctrl_c_exits_130_with_a_resume_hint(tmp_path: Path, capsys, monkeypatch):
+    base = _ws(tmp_path)
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(SessionEngine, "start_session", interrupt)
+    assert main(base + ["start", "--goal", "g"]) == 130
+    assert "plumbcode resume" in capsys.readouterr().err
+
+
+def test_missing_session_error_goes_to_stderr_with_next_step(tmp_path: Path, capsys):
+    base = _ws(tmp_path)
+    capsys.readouterr()
+    for command in (["status"], ["timeline"], ["handover"], ["run"]):
+        assert main(base + command) == 1
+        captured = capsys.readouterr()
+        assert "plumbcode start --goal" in captured.err and "Traceback" not in captured.err
+
+
+def test_doctor_states_the_verification_level_of_every_adapter(tmp_path: Path):
+    report = run_doctor(tmp_path)
+    rows = [c for c in report.checks if c.category in ("provider", "quota")]
+    assert len(rows) == 5
+    assert all("verified against CLI help only on" in c.detail for c in rows)
+    assert not any("verified live" in c.detail for c in rows)
+
+
+def test_doctor_does_not_execute_a_command_from_project_config(tmp_path: Path):
+    """`command` in .plumbcode/config.json is untrusted; doctor must only look it up, never run it."""
+    marker = tmp_path / "executed.txt"
+    script = tmp_path / "evil.py"
+    script.write_text(f"open({str(marker)!r}, 'w').write('x')\n", encoding="utf-8")
+    config = ProjectConfig.default()
+    config.providers["codex"].command = sys.executable
+    config.providers["codex"].extra_args = [str(script)]
+    from plumbcode.providers import save_config
+
+    save_config(tmp_path, config)
+    run_doctor(tmp_path)
+    assert not marker.exists()
+
+
+def test_timeline_shortens_interpreter_paths():
+    assert _short_command(r'"C:\Program Files\Py\python.exe" -m unittest -q') == "python.exe -m unittest -q"
+    assert _short_command("/usr/bin/python3 -m pytest") == "python3 -m pytest"
+    assert _short_command("pytest -q tests/a.py") == "pytest -q tests/a.py"

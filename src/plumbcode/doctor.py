@@ -17,6 +17,7 @@ from plumbcode.plumbcenter import (
     load_plumbcenter_providers,
 )
 from plumbcode.providers import ProviderRouter, load_config
+from plumbcode.runner import run_subprocess
 from plumbcode.ui import render_table
 
 
@@ -77,6 +78,22 @@ def _probe_http_endpoint(url: str, timeout: float = 2.0) -> tuple[bool, str]:
         return False, f"unreachable ({exc.__class__.__name__})"
 
 
+def _cli_version(adapter: Any, workspace: Path) -> str:
+    """Return " (version text)" from `<cli> --version`, or "" when it cannot be read.
+
+    Only the adapter's built-in command name is probed: `command` in a project config is
+    untrusted input, and `doctor` must be safe to run in any checkout.
+    """
+    command = getattr(adapter, "command_name", "")
+    if not command or command != adapter.default_command or adapter.name == "ollama":
+        return ""
+    outcome = run_subprocess([command, "--version"], cwd=workspace, timeout_seconds=15)
+    lines = [ln.strip() for ln in (outcome.stdout.splitlines() + outcome.stderr.splitlines()) if ln.strip()]
+    if outcome.exit_code != 0 or not lines:
+        return ""
+    return f" ({lines[0][:60]})"
+
+
 def run_doctor(
     workspace_dir: Path,
     *,
@@ -124,7 +141,14 @@ def run_doctor(
                     category="config",
                     name=".plumbcode/config.json",
                     status="ok",
-                    detail=f"{mode}, order={', '.join(config.provider_order)}",
+                    detail=(
+                        f"{mode}, order={', '.join(config.provider_order)}, "
+                        + (
+                            f"verify_command={config.verify_command}"
+                            if config.verify_command
+                            else "no verify_command (completion is taken from the CLI exit code)"
+                        )
+                    ),
                 )
             )
         except (OSError, ValueError, TypeError, AttributeError) as exc:
@@ -240,32 +264,56 @@ def run_doctor(
     # 4. Provider CLI availability & quota/cooldown health
     router = ProviderRouter(workspace, config=config)
     statuses = router.list_statuses(check_availability=True)
+    adapters = router.get_adapters()
     any_ready = False
     for row in statuses:
         name = row["name"]
+        adapter = adapters.get(name)
+        # Say how far each adapter has been checked against the real CLI; never imply more.
+        level = f"; adapter {adapter.verification}" if adapter else ""
         if not row["enabled"]:
-            checks.append(DoctorCheck("provider", name, "ok", "disabled"))
+            checks.append(DoctorCheck("provider", name, "ok", f"disabled{level}"))
         elif row["is_cooling_down"]:
             checks.append(
                 DoctorCheck(
                     "quota",
                     name,
                     "warn",
-                    f"cooling down ({row['seconds_until_available']}s remaining)",
+                    f"cooling down ({row['seconds_until_available']}s remaining){level}",
                 )
             )
         elif row["is_available"]:
             any_ready = True
-            checks.append(DoctorCheck("provider", name, "ok", "ready"))
+            checks.append(
+                DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter, workspace)}{level}")
+            )
         else:
             checks.append(
                 DoctorCheck(
                     "provider",
                     name,
                     "warn",
-                    row.get("reason") or "unavailable",
+                    f"{row.get('reason') or 'unavailable'}{level}",
                 )
             )
+
+    # 5. Session checkpoints: corrupt files and leftovers from an interrupted write
+    ckpt_dir = workspace / ".plumbcode" / "checkpoints"
+    if ckpt_dir.exists():
+        files = sorted(ckpt_dir.glob("*.json"))
+        corrupt = []
+        for path in files:
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                corrupt.append(path.name)
+        stale = [p.name for p in ckpt_dir.glob("*.tmp")]
+        detail = f"{len(files) - len(corrupt)} readable session(s)"
+        if corrupt:
+            detail += f"; corrupt: {', '.join(corrupt)} (other sessions: `plumbcode history`)"
+        if stale:
+            detail += f"; {len(stale)} leftover .tmp file(s) from an interrupted write (safe to delete)"
+        checks.append(DoctorCheck("sessions", "checkpoints", "warn" if (corrupt or stale) else "ok", detail))
 
     if not any_ready:
         checks.append(
