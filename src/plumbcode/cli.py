@@ -433,14 +433,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_demo(args: argparse.Namespace) -> int:
     demo_dir = Path(args.dir).resolve() if args.dir else None
-    summary = run_demo(
-        demo_dir=demo_dir,
-        keep=args.keep,
-        local_only=args.local_only,
-        as_json=args.json,
-        use_color=_use_color(args),
-    )
-    return 0 if summary.get("status") == "completed" else 1
+    try:
+        summary = run_demo(
+            demo_dir=demo_dir,
+            keep=args.keep,
+            local_only=args.local_only,
+            as_json=args.json,
+            use_color=_use_color(args),
+        )
+    except ValueError as exc:
+        print(f"plumbcode demo: {exc}", file=sys.stderr)
+        return 2
+    return 0 if summary["ok"] else 1
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:

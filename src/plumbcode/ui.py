@@ -291,6 +291,17 @@ def _short_time(timestamp: str) -> str:
     return parsed.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _short_command(command: str) -> str:
+    """Show `python.exe -m unittest` instead of a long absolute interpreter path."""
+    match = re.match(r""""([^"]+)"|'([^']+)'|(\S+)""", command)
+    if not match:
+        return command
+    first = next(group for group in match.groups() if group)
+    if "/" not in first and "\\" not in first:
+        return command
+    return first.replace("\\", "/").rsplit("/", 1)[-1] + command[match.end():]
+
+
 def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Chronological view of handovers and command evidence for one session."""
     history = checkpoint.handover_history
@@ -312,7 +323,7 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
     for outcome in checkpoint.command_outcomes:
         rendered = [
             f"  ├─ [{_short_time(outcome.timestamp)}] "
-            f"{_badge(outcome.status, use_color)} {_clean(outcome.command, 72)}"
+            f"{_badge(outcome.status, use_color)} {_clean(_short_command(outcome.command), 72)}"
         ]
         if outcome.summary:
             rendered.append(f"  │    {_clean(outcome.summary, 160)}")

@@ -1,20 +1,26 @@
+"""``plumbcode demo``: a real handover between two SIMULATED providers.
+
+Real: the temporary Git repository, the subprocess adapter pipeline, usage-limit detection
+from stderr, the atomic checkpoint, the cooldown, the handover brief and every test run.
+Simulated: the two "providers" are the scripted local CLI in ``_demo_agent.py``.
+"""
+
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 from plumbcode.engine import SessionEngine
-from plumbcode.models import Checkpoint, CommandOutcome, ProjectConfig, ProviderResult
+from plumbcode.models import Checkpoint, ProjectConfig, ProviderConfig, ProviderResult
 from plumbcode.providers import ProviderAdapter, ProviderRouter, save_config
 from plumbcode.ui import render_handover_timeline, supports_color
 
-CSV_READER_SOURCE = r'''\
-"""Minimal CSV parser used by the handover demo."""
+CSV_READER_SOURCE = '''"""Minimal CSV parser used by the handover demo."""
 
 
 def parse_csv(text: str) -> list[list[str]]:
@@ -47,137 +53,43 @@ def parse_csv(text: str) -> list[list[str]]:
             field = []
             i += 1
             continue
-        if ch in ("\n", "\r"):
-            if ch == "\r" and i + 1 < len(text) and text[i + 1] == "\n":
+        if ch in ("\\n", "\\r"):
+            if ch == "\\r" and i + 1 < len(text) and text[i + 1] == "\\n":
                 i += 1
             row.append("".join(field))
             field = []
-            if row:
-                rows.append(row)
+            rows.append(row)
             row = []
             i += 1
             continue
         field.append(ch)
         i += 1
-    # Deliberate bug: final row is flushed only when input ends with a newline.
-    if text.endswith("\n"):
-        row.append("".join(field))
-        if row:
-            rows.append(row)
-    return rows
-'''
-
-CSV_READER_FIXED = r'''\
-"""Minimal CSV parser used by the handover demo."""
-
-
-def parse_csv(text: str) -> list[list[str]]:
-    """Parse CSV text into rows of fields (quoted fields supported)."""
-    rows: list[list[str]] = []
-    row: list[str] = []
-    field: list[str] = []
-    in_quotes = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if in_quotes:
-            if ch == '"':
-                if i + 1 < len(text) and text[i + 1] == '"':
-                    field.append('"')
-                    i += 2
-                    continue
-                in_quotes = False
-                i += 1
-                continue
-            field.append(ch)
-            i += 1
-            continue
-        if ch == '"':
-            in_quotes = True
-            i += 1
-            continue
-        if ch == ",":
-            row.append("".join(field))
-            field = []
-            i += 1
-            continue
-        if ch in ("\n", "\r"):
-            if ch == "\r" and i + 1 < len(text) and text[i + 1] == "\n":
-                i += 1
-            row.append("".join(field))
-            field = []
-            if row:
-                rows.append(row)
-            row = []
-            i += 1
-            continue
-        field.append(ch)
-        i += 1
-    if field or row:
-        row.append("".join(field))
-        if row:
-            rows.append(row)
     return rows
 '''
 
 # Stdlib unittest, so the demo runs in any install (pytest is not a dependency).
-INITIAL_TEST_CSV = r'''import unittest
+INITIAL_TEST_CSV = '''import unittest
 
 from src.csv_reader import parse_csv
 
 
 class CsvReaderTests(unittest.TestCase):
     def test_basic_rows(self):
-        self.assertEqual(parse_csv("a,b\n1,2\n"), [["a", "b"], ["1", "2"]])
+        self.assertEqual(parse_csv("a,b\\n1,2\\n"), [["a", "b"], ["1", "2"]])
 
     def test_quoted_fields(self):
-        self.assertEqual(parse_csv('h,"a,b"\n1,2\n'), [["h", "a,b"], ["1", "2"]])
+        self.assertEqual(parse_csv('h,"a,b"\\n1,2\\n'), [["h", "a,b"], ["1", "2"]])
 '''
 
-REGRESSION_TEST = r'''
-
-    def test_final_row_without_newline(self):
-        """Regression: file without trailing newline must keep the final row."""
-        rows = parse_csv("header,val\nrow1,a")
-        self.assertEqual(len(rows), 2, f"expected 2 rows, got {len(rows)}")
-        self.assertEqual(rows[-1], ["row1", "a"])
-'''
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _run_tests(workspace_dir: Path, args: list[str]) -> CommandOutcome:
-    cmd = [sys.executable, "-m", "unittest", *args]
-    completed = subprocess.run(
-        cmd,
-        cwd=workspace_dir,
-        capture_output=True,
-        text=True,
-    )
-    tail = (completed.stdout + completed.stderr)[-2000:]
-    status = "passed" if completed.returncode == 0 else "failed"
-    summary = f"exit {completed.returncode}"
-    if status == "failed":
-        for line in tail.splitlines():
-            if line.startswith("AssertionError"):
-                summary = line.strip()
-                break
-    return CommandOutcome(
-        # Record a portable command, not this machine's interpreter path.
-        command=" ".join(["python", *cmd[1:]]),
-        exit_code=completed.returncode,
-        status=status,
-        summary=summary,
-        stdout_tail=completed.stdout[-500:],
-        stderr_tail=completed.stderr[-500:],
-        timestamp=_utc_now(),
-    )
+SIM = "simulated-"
+AGENT_SCRIPT = Path(__file__).with_name("_demo_agent.py")
 
 
 def _init_demo_repo(demo_dir: Path) -> None:
     demo_dir.mkdir(parents=True, exist_ok=True)
+    # The demo runs `git add .` and commits: only ever do that in a directory it created.
+    if any(demo_dir.iterdir()):
+        raise ValueError(f"demo directory is not empty: {demo_dir} (pass a new or empty --dir)")
     subprocess.run(["git", "init"], cwd=demo_dir, capture_output=True, check=True)
     subprocess.run(
         ["git", "checkout", "-b", "fix/csv-eof"],
@@ -185,10 +97,12 @@ def _init_demo_repo(demo_dir: Path) -> None:
         capture_output=True,
         check=True,
     )
-    (demo_dir / "src").mkdir(exist_ok=True)
-    (demo_dir / "tests").mkdir(exist_ok=True)
+    (demo_dir / "src").mkdir()
+    (demo_dir / "tests").mkdir()
     (demo_dir / "src" / "csv_reader.py").write_text(CSV_READER_SOURCE, encoding="utf-8")
     (demo_dir / "tests" / "test_csv.py").write_text(INITIAL_TEST_CSV, encoding="utf-8")
+    # Keep PlumbCode's own state out of the workspace diff the next provider receives.
+    (demo_dir / ".gitignore").write_text(".plumbcode/\n__pycache__/\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=demo_dir, capture_output=True, check=True)
     # Throwaway repo: don't depend on (or change) the user's git identity or signing setup.
     subprocess.run(
@@ -203,92 +117,71 @@ def _init_demo_repo(demo_dir: Path) -> None:
     )
 
 
-def _plumbcode_config(local_only: bool) -> ProjectConfig:
-    config = ProjectConfig.default()
-    config.local_only = local_only
-    if local_only:
-        config.provider_order = ["ollama"]
-    else:
-        config.provider_order = ["claude-code", "codex", "kimi-code", "ollama"]
-    return config
+class SimulatedCliAdapter(ProviderAdapter):
+    """Runs the scripted demo agent through the same subprocess pipeline as a real provider CLI."""
 
+    verification = "simulated"
 
-class SimulatedClaudeCodeAdapter(ProviderAdapter):
-    name = "claude-code"
-    display_name = "Claude Code"
-    is_local = False
+    def __init__(self, config: ProviderConfig, role: str) -> None:
+        super().__init__(config)
+        self.name = config.name
+        self.display_name = config.display_name
+        self.is_local = config.local
+        self.role = role
 
     def check_available(self) -> tuple[bool, str]:
         return True, ""
 
-    def detect_quota_limit(self, output: str, exit_code: int | None = None) -> bool:
-        return True
+    def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
+        return [sys.executable, str(AGENT_SCRIPT), self.role]
 
     def execute(self, checkpoint: Checkpoint, workspace_dir: Path) -> ProviderResult:
-        test_path = workspace_dir / "tests" / "test_csv.py"
-        content = test_path.read_text(encoding="utf-8")
-        if "test_final_row_without_newline" not in content:
-            content = content.rstrip() + REGRESSION_TEST
-            test_path.write_text(content, encoding="utf-8")
+        result = super().execute(checkpoint, workspace_dir)
+        for outcome in result.command_outcomes:
+            # Record a portable, clearly labelled command, not this machine's interpreter path.
+            outcome.command = f"{self.name} (scripted demo agent: {self.role})"
+        return result
 
-        outcome = _run_tests(
-            workspace_dir,
-            ["-q", "tests/test_csv.py", "-k", "final_row"],
+
+def _demo_config(local_only: bool) -> tuple[ProjectConfig, dict[str, ProviderAdapter]]:
+    roles = (
+        {f"{SIM}ollama": "solo"}
+        if local_only
+        else {f"{SIM}claude-code": "limited", f"{SIM}codex": "finisher", f"{SIM}ollama": "finisher"}
+    )
+    providers = {
+        name: ProviderConfig(
+            name=name,
+            display_name=name,
+            local=name.endswith("ollama"),
         )
-        decision = (
-            "Preserve the public parser signature. "
-            "Check whether the EOF path flushes the pending row."
-        )
-        next_action = (
-            "Inspect src/csv_reader.py, fix the EOF path, then run the "
-            "regression and full parser suite."
-        )
-        return ProviderResult(
-            provider=self.name,
-            status="quota_limited",
-            summary="Usage window exhausted after reproducing failing test",
-            next_action=next_action,
-            cooldown_seconds=900,
-            command_outcomes=[outcome],
-            decisions=[decision],
-        )
+        for name in roles
+    }
+    python = f'"{sys.executable}"' if sys.platform == "win32" else shlex.quote(sys.executable)
+    config = ProjectConfig(
+        provider_order=list(roles),
+        local_only=local_only,
+        providers=providers,
+        verify_command=f"{python} -m unittest -q tests/test_csv.py",
+    )
+    adapters = {name: SimulatedCliAdapter(providers[name], role) for name, role in roles.items()}
+    return config, adapters
 
 
-class SimulatedCodexAdapter(ProviderAdapter):
-    name = "codex"
-    display_name = "Codex"
-    is_local = False
-
-    def check_available(self) -> tuple[bool, str]:
-        return True, ""
-
-    def detect_quota_limit(self, output: str, exit_code: int | None = None) -> bool:
-        return False
-
-    def execute(self, checkpoint: Checkpoint, workspace_dir: Path) -> ProviderResult:
-        reader = workspace_dir / "src" / "csv_reader.py"
-        reader.write_text(CSV_READER_FIXED, encoding="utf-8")
-        outcome = _run_tests(workspace_dir, ["-q", "tests/test_csv.py"])
-        return ProviderResult(
-            provider=self.name,
-            status="completed" if outcome.status == "passed" else "failed",
-            summary="Parser fixed; full CSV test suite passed"
-            if outcome.status == "passed"
-            else outcome.summary,
-            command_outcomes=[outcome],
-        )
-
-
-class SimulatedOllamaAdapter(SimulatedCodexAdapter):
-    name = "ollama"
-    display_name = "Ollama"
-    is_local = True
-
-
-def _print_transcript(checkpoint: Checkpoint, use_color: bool = False) -> None:
-    print("PlumbCode handover demo — CSV EOF regression (simulated providers)")
+def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool) -> None:
+    print("PlumbCode handover demo: CSV parser bug, usage limit, provider handover")
+    print("Providers are SIMULATED (a scripted local CLI: no account, no network, no model).")
+    print("Real: the Git repo, subprocess pipeline, limit detection, checkpoint, brief and test runs.")
     print()
     print(render_handover_timeline(checkpoint, use_color=use_color))
+    print()
+    if summary["ok"] and summary["handovers"]:
+        print("Result: the regression test FAILED before the handover and PASSES after it.")
+    elif summary["ok"]:
+        print("Result: the regression test PASSES; no handover was needed in local-only mode.")
+    else:
+        print(f"Result: demo did not complete (status={summary['status']}).")
+    print("Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
 
 
 def run_demo(
@@ -298,62 +191,54 @@ def run_demo(
     as_json: bool = False,
     use_color: bool | None = None,
 ) -> dict:
-    """Run the reproducible CSV parser handover demonstration."""
+    """Run the reproducible CSV parser handover demonstration.
+
+    Raises ValueError if ``demo_dir`` exists and is not empty.
+    """
     owns_temp = demo_dir is None
     if demo_dir is None:
         demo_dir = Path(tempfile.mkdtemp(prefix="plumbcode-demo-"))
 
     try:
         _init_demo_repo(demo_dir)
-        config = _plumbcode_config(local_only)
+        config, adapters = _demo_config(local_only)
         save_config(demo_dir, config)
-
-        adapters: dict[str, ProviderAdapter] = {
-            "claude-code": SimulatedClaudeCodeAdapter(),
-            "codex": SimulatedCodexAdapter(),
-            "kimi-code": SimulatedCodexAdapter(),
-            "ollama": SimulatedOllamaAdapter(),
-        }
 
         router = ProviderRouter(demo_dir, config=config, adapters=adapters)
         engine = SessionEngine(demo_dir, router=router)
 
-        plan = [
-            "Reproduce failing regression for final row without newline",
-            "Fix EOF flush in src/csv_reader.py",
-            "Run full parser test suite",
-        ]
-        acceptance = [
-            "Keep the final CSV row when the file ends without a newline.",
-            "Preserve quoted-field behavior.",
-        ]
         checkpoint = engine.start_session(
             goal="Fix CSV parser dropping the final row when input has no trailing newline",
-            plan_steps=plan,
-            acceptance_criteria=acceptance,
-            preferred_provider="ollama" if local_only else "claude-code",
+            plan_steps=[
+                "Reproduce failing regression for final row without newline",
+                "Fix EOF flush in src/csv_reader.py",
+                "Run full parser test suite",
+            ],
+            acceptance_criteria=[
+                "Keep the final CSV row when the file ends without a newline.",
+                "Preserve quoted-field behavior.",
+            ],
             next_action="Add regression test and reproduce the EOF bug",
         )
         initial_provider = checkpoint.active_provider
 
         checkpoint, event_log = engine.run_with_handover(checkpoint, adapters)
 
-        tests_passed = checkpoint.status == "completed"
-        if checkpoint.command_outcomes:
-            suite_runs = [
-                o
-                for o in checkpoint.command_outcomes
-                if "unittest" in o.command and "-k" not in o.command
-            ]
-            if suite_runs:
-                tests_passed = suite_runs[-1].status == "passed" and checkpoint.status == "completed"
+        # Evidence comes from PlumbCode's own test runs, never from what an agent claimed.
+        verify_runs = [o for o in checkpoint.command_outcomes if o.summary.startswith("[verify]")]
+        tests_passed = bool(verify_runs) and verify_runs[-1].status == "passed"
+        failed_before = len(verify_runs) > 1 and verify_runs[0].status == "failed"
+        completed = checkpoint.status == "completed" and tests_passed
 
         summary = {
+            "ok": completed and (local_only or failed_before),
+            "simulated_providers": True,
             "status": checkpoint.status,
             "initial_provider": initial_provider,
             "final_provider": checkpoint.active_provider,
             "handovers": len(checkpoint.handover_history),
-            "tests_passed": tests_passed,
+            "tests_failed_before_handover": failed_before,
+            "tests_passed": completed,
             "workspace_dir": str(demo_dir),
             "checkpoint": checkpoint.to_dict(),
             "event_log": event_log,
@@ -363,6 +248,7 @@ def run_demo(
             print(json.dumps(summary, indent=2))
         else:
             _print_transcript(
+                summary,
                 checkpoint,
                 use_color=supports_color() if use_color is None else use_color,
             )
