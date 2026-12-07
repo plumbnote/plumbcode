@@ -31,21 +31,26 @@ plumbcode wizard     # pick your provider order (auto-detects PlumbCenter)
 plumbcode demo       # watch a real quota handover end-to-end, no accounts needed
 ```
 
-The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. Pin a version with `PLUMBCODE_REF=v1.1.0`. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. They install the `main` branch; pin a released version with `PLUMBCODE_REF=v1.1.0`. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode**, and a local **Ollama** model. When the active provider hits a usage or rate limit, PlumbCode places it on cooldown, captures an atomic checkpoint (goal, plan, git diff, changed files, and test evidence), and hands the session to the next eligible provider in the same Git working tree.
 
-**Project status · Production 1.1 CLI.** Zero third-party runtime dependencies, real subprocess provider adapters, structured quota/rate-limit signal detection, interactive setup wizard with PlumbCenter integration, `doctor` health checks, a local usage & handover ledger, pre/post-handover hooks, and a reproducible end-to-end handover demo.
+**Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by 260+ automated tests and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
 
 ![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](assets/handover.gif)
+
+*Concept animation, not a recording. For the real thing, run `plumbcode demo`.*
 
 ## What happens when a limit hits?
 
 Imagine you ask Claude Code to fix a parser that drops the last row of a CSV file. It writes a regression test and reproduces the bug. Then its usage window closes before it can edit the parser.
 
-1. **Record progress while the agent works.** PlumbCode writes atomic local checkpoints after meaningful edits and command outcomes. By the time the limit arrives, the failing test and current git diff are already captured.
-2. **Choose the next eligible provider.** PlumbCode follows your project's fallback order, skips disabled or cooling-down providers, enforces `local_only` rules when enabled, and checks required capabilities.
-3. **Resume at the first unfinished step.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the structured handover brief, inspects the working tree, verifies any interrupted commands before retrying, and finishes the fix. If every provider is unavailable, the session pauses cleanly with its checkpoint intact.
+1. **Tell a limit from an ordinary failure.** PlumbCode reads the CLI's exit code and the end of its output. Usage and rate limits start a handover. A login problem or a network error does not: the session stops with a reason you can act on, and no provider is put on cooldown.
+2. **Checkpoint what exists.** The goal, acceptance criteria, plan progress, the uncommitted git diff and the changed files are written atomically to `.plumbcode/checkpoints/`. If you set a `verify_command` (for example `pytest -q`), PlumbCode runs it itself and stores the real result, so the failing test travels with the session. Agents can record progress as they go with `plumbcode checkpoint --step-done ...`.
+3. **Choose the next eligible provider.** PlumbCode follows your fallback order, skips disabled or cooling-down providers, and enforces `local_only` when enabled. Handovers per run are capped (`--max-handovers`, default 4), so two limited providers cannot bounce a session forever.
+4. **Resume, then check.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the handover brief in the same working tree. When it reports it is done, PlumbCode runs `verify_command` again. A failing check pauses the session instead of marking it completed. If every provider is unavailable, the session pauses with its checkpoint intact.
+
+PlumbCode only reads your Git state (`status`, `diff`, `rev-parse`). It never resets, cleans, stashes or checks out anything in your working tree. The one thing it writes is `git init`, when you start a session in a folder that is not a repository yet.
 
 ### Example handover
 
@@ -53,7 +58,7 @@ Imagine you ask Claude Code to fix a parser that drops the last row of a CSV fil
 | --- | --- |
 | Goal and acceptance criteria | Keep the final CSV row when the file ends without a newline. Preserve quoted-field behavior. |
 | Workspace and edits | Branch `fix/csv-eof`. New regression in `tests/test_csv.py`. Parser implementation still untouched. |
-| Evidence | `pytest -q tests/test_csv.py -k final_row` failed. Expected two rows and got one. |
+| Evidence | `python -m unittest -q tests/test_csv.py` failed: `AssertionError: 1 != 2 : expected 2 rows, got 1`. |
 | Decision and open question | Preserve the public parser signature. Check whether the EOF path flushes the pending row. |
 | Next action | Inspect `src/csv_reader.py`, fix the EOF path, then run the regression and full parser suite. |
 
@@ -65,7 +70,8 @@ After [installing](#install):
 plumbcode --version
 plumbcode wizard          # interactive setup (reads ~/.plumbnote/providers.json if present)
 plumbcode doctor          # check git, config, credentials, and which provider CLIs are on PATH
-plumbcode demo            # run the reproducible CSV EOF quota-handover demo
+plumbcode demo            # end-to-end handover with simulated providers, about 2 seconds
+plumbcode history         # every session in this workspace
 ```
 
 From source instead (for development):
@@ -79,7 +85,16 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-The demo uses **simulated providers** (no accounts or API calls); the Git repository and the test runs are real.
+### What the demo proves, and what it does not
+
+`plumbcode demo` creates a temporary Git repository with a CSV parser that drops the last row of a file with no trailing newline. Then:
+
+1. `simulated-claude-code` adds a regression test and exits with a usage-limit message on stderr.
+2. PlumbCode detects the limit, starts a 15 minute cooldown, runs the tests itself (they **fail**) and writes the checkpoint.
+3. `simulated-codex` receives the brief on stdin. It refuses to act unless the brief contains the diff and the failing test. It fixes the parser.
+4. PlumbCode runs the tests itself again (they **pass**) and only then marks the session completed.
+
+**Simulated:** the two providers. They are one scripted local program ([`_demo_agent.py`](src/plumbcode/_demo_agent.py)) with no model, account or network call. **Real:** everything else, including the Git repository, the subprocess pipeline every provider CLI goes through, limit detection, the checkpoint, the cooldown, the brief and both test runs. The demo does not show that a real Claude Code or Codex session behaves this way.
 
 PlumbCode itself never needs an API key. Each provider CLI (`claude`, `codex`, `kimi`, `opencode`, `ollama`) keeps its own login; PlumbCode only decides which one to run and what to tell it.
 
@@ -114,36 +129,56 @@ The file may be `{"providers": {...}}`, `{"providers": [...]}`, a bare list, or 
 `providers`, `status`, and `timeline` render plain tables and panels with no third-party dependencies. Color is used only on a terminal; `--no-color` or `NO_COLOR` turns it off, and consoles that cannot print Unicode get ASCII.
 
 ```text
-$ plumbcode --no-color timeline
+$ plumbcode --no-color demo
+PlumbCode handover demo: CSV parser bug, usage limit, provider handover
+Providers are SIMULATED (a scripted local CLI: no account, no network, no model).
+Real: the Git repo, subprocess pipeline, limit detection, checkpoint, brief and test runs.
+
 Handover timeline
-Session 2026-11-25T23-48-50-083183+00-00
+Session 2026-12-07T23-32-10-315164+00-00
 Goal: Fix CSV parser dropping the final row when input has no trailing newline
 
-  ● Start ─► claude-code
-  ├─ [2026-11-26 00:48:51] [FAILED] python -m unittest -q tests/test_csv.py -k final_row
-  │    AssertionError: 1 != 2 : expected 2 rows, got 1
-  ├─ [2026-11-26 00:48:52] Handover claude-code → codex
-  │    Reason: Usage window exhausted after reproducing failing test
+  ● Start ─► simulated-claude-code
+  ├─ [2026-12-08 00:32:10] [FAILED] simulated-claude-code (scripted demo agent: limited)
+  │    Usage limit reached
+  ├─ [2026-12-08 00:32:11] [FAILED] python.exe -m unittest -q tests/test_csv.py
+  │    [verify] AssertionError: 1 != 2 : expected 2 rows, got 1
+  ├─ [2026-12-08 00:32:11] Handover simulated-claude-code → simulated-codex
+  │    Reason: Usage limit reached
   │    Cooldown: 15m 0s
-  ├─ [2026-11-26 00:48:53] [PASSED] python -m unittest -q tests/test_csv.py
-  │    exit 0
-  └─ Current: [COMPLETED] @ codex
+  ├─ [2026-12-08 00:32:11] [PASSED] simulated-codex (scripted demo agent: finisher)
+  │    simulated-codex completed successfully
+  ├─ [2026-12-08 00:32:12] [PASSED] python.exe -m unittest -q tests/test_csv.py
+  │    [verify] OK
+  └─ Current: [COMPLETED] @ simulated-codex
+
+Result: the regression test FAILED before the handover and PASSES after it.
+Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)
 ```
+
+This is unedited output from a real run.
 
 ## Supported provider adapters
 
-| Provider | Adapter | CLI / Endpoint | Mode |
+| Provider | Command PlumbCode runs | Mode | Verification |
 | --- | --- | --- | --- |
-| Anthropic Claude Code | `ClaudeCodeAdapter` | `claude -p <brief>` | Cloud |
-| OpenAI Codex | `CodexAdapter` | `codex exec <brief>` | Cloud |
-| Kimi Code | `KimiCodeAdapter` | `kimi --print --prompt <brief>` | Cloud |
-| OpenCode | `OpenCodeAdapter` | `opencode run <brief>` | Cloud / Multi-API |
-| Local Ollama | `OllamaAdapter` | `ollama run <model> <brief>` + `/api/tags` probe | Local (`local_only` safe, advisory) |
+| Anthropic Claude Code | `claude -p <instruction>` | Cloud | verified against CLI help only (Claude Code 2.1.334, 2026-12-08) |
+| OpenAI Codex | `codex exec <instruction>` | Cloud | verified against CLI help only (codex-cli 0.172.0, 2026-12-08) |
+| Kimi Code | `kimi --print --prompt <instruction>` | Cloud | verified against CLI help only (kimi 1.12.0, 2026-12-08) |
+| OpenCode | `opencode run <instruction>` | Cloud / Multi-API | verified against CLI help only (opencode 2.3.0, 2026-12-08) |
+| Local Ollama | `ollama run <model> <instruction>` + `/api/tags` probe | Local (`local_only` safe, advisory) | verified against CLI help only (ollama 0.40.18, 2026-12-08) |
+| `simulated-*` (demo only) | the scripted `_demo_agent.py` | none | simulated |
+
+There are three levels: **verified live** (a real session was handed over end to end), **verified against CLI help only** (the flags and argument order match the installed CLI's `--help`; no prompt was sent), and **simulated**. No adapter is at the first level yet. `plumbcode doctor` prints the level and the installed version of each CLI. The usage-limit patterns come from each provider's published and commonly reported messages and are tested against a table of sample outputs ([tests/test_mvp_hardening.py](tests/test_mvp_hardening.py)); a provider can change its wording at any time, in which case the run ends as an ordinary error rather than a handover.
+
+The full handover brief goes to the CLI on stdin and is also saved to `.plumbcode/handover_brief.md`; the command-line argument is a one-line instruction that points at it.
+
+Depending on your CLI settings, a non-interactive run may not be allowed to edit files. Grant that explicitly per provider with `extra_args` in `.plumbcode/config.json`, for example `["--permission-mode", "acceptEdits"]` for `claude`, `["-s", "workspace-write"]` for `codex`, or `["--auto"]` for `opencode`.
 
 > **Check permissions and untrusted checkouts before running `plumbcode run`.**
 > - `KimiCodeAdapter` invokes `kimi --print --prompt`, where `--print` implies `--yolo` (auto-approves actions).
 > - `OllamaAdapter` runs `ollama run`, which prints advisory text without editing files; PlumbCode pauses the session for review (`paused`) instead of marking plan steps completed.
-> - `command` and `extra_args` are read from `.plumbcode/config.json`; inspect that file before running `plumbcode run` in an untrusted checkout.
+> - `command`, `extra_args`, `verify_command` and `hooks` are read from `.plumbcode/config.json` and executed by `run`, `handover` and `resume --run`; inspect that file first in an untrusted checkout. `doctor`, `status`, `history` and `timeline` never execute anything from it.
 > - Full multiline handover briefs are delivered via UTF-8 `stdin` and saved to `.plumbcode/handover_brief.md` so Windows `.cmd` shims work cleanly without argument truncation.
 
 All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interruption handling and feed output through `plumbcode.quota.detect_quota_signal` (including automatic `retry-after` duration parsing).
@@ -154,12 +189,13 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | --- | --- |
 | `plumbcode init` | Create `.plumbcode/config.json` (supports `--order`, `--local-only`, `--force`, `--wizard`) |
 | `plumbcode wizard` | Interactive setup wizard with PlumbCenter `~/.plumbnote/providers.json` detection |
-| `plumbcode config` | View or update provider order, `local_only`, enable/disable, and cooldowns |
+| `plumbcode config` | View or update provider order, `local_only`, enable/disable, `--verify COMMAND`, `--cooldown` / `--clear-cooldown` |
 | `plumbcode providers` | Render structured provider table with readiness, cooldowns, and `--check` live probes |
 | `plumbcode start` | Start a new session with goal, plan steps, and acceptance criteria |
 | `plumbcode checkpoint` | Inspect, render handover brief (`--brief`), or update steps, decisions, and command outcomes |
 | `plumbcode status` | Render structured session status panel with plan progress bar |
 | `plumbcode timeline` | Render visual chronological handover & command evidence timeline |
+| `plumbcode history` | List every session in the workspace, newest first (`--json`) |
 | `plumbcode handover` | Hand the active session to the next eligible provider (or pause if none eligible) |
 | `plumbcode resume` | Resume a paused session (`--replay`, `--interactive`, `--run`, `--stream`, `--provider`) |
 | `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
@@ -167,7 +203,9 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
-Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `status`, `timeline`, `run`, and `demo` accept `--json`.
+Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
+
+Exit codes: `0` success, `1` the session did not complete or was not found, `2` bad input or a corrupt state file (the message names the file), `130` interrupted with Ctrl+C. Errors go to stderr.
 
 ## Multi-provider configuration
 
@@ -175,6 +213,7 @@ Project configuration lives at `.plumbcode/config.json`:
 
 - **`provider_order`** — fallback sequence (default: `claude-code`, `codex`, `kimi-code`, `opencode`, `ollama`)
 - **`local_only`** — when `true`, only local providers (`ollama`) are eligible; cloud providers are never invoked, including by `run` on a session that started on one
+- **`verify_command`** — optional test command (for example `pytest -q`). PlumbCode runs it itself when a provider hits a limit, so the next provider gets real test output, and again when a provider reports completion. If it fails, the session is paused, not completed. Without it, completion is taken from the CLI's exit code and labelled as such. Set it with `plumbcode config --verify "pytest -q"`.
 - **Per-provider settings** — `enabled`, `cooldown_seconds`, `command`, `model`, `timeout_seconds`, `extra_args`, `capabilities`
 
 Cooldown timestamps persist in `.plumbcode/provider_state.json`. Atomic session checkpoints live under `.plumbcode/checkpoints/`.
@@ -238,6 +277,28 @@ src/plumbcode/
 tests/            pytest suite (no network, no real provider accounts)
 install.sh, install.ps1   one-line installers
 ```
+
+## Failure handling
+
+| What the provider CLI did | What PlumbCode does |
+| --- | --- |
+| Usage, quota or rate limit (non-zero exit and a limit message) | Cooldown for that provider (its `retry-after` if it gave one), checkpoint, handover |
+| Login or API key problem | Session stops as `failed` with "Authentication failure"; no cooldown, no handover |
+| DNS, TLS or connection error | Session stops as `failed` with "Network problem"; no cooldown, no handover |
+| Any other non-zero exit | Session stops as `failed` with the CLI's own message |
+| Timeout or Ctrl+C | The whole process tree is killed (a Job Object on Windows, a process group elsewhere); session `paused`, the command is flagged "verify before retrying" |
+| CLI not installed | Skipped without cooldown; next provider in the order |
+| Exit 0 | `verify_command` decides; see above |
+
+`plumbcode resume --run` continues a paused or failed session. Checkpoints are written to a temporary file and renamed, so an interruption leaves the previous checkpoint intact; `plumbcode doctor` reports corrupt or half-written files.
+
+## Known limits
+
+- No adapter has been exercised against a live, paid provider session (see the verification column above).
+- Limit detection is pattern matching on CLI output. An unrecognised message ends the run as an ordinary error; nothing is handed over by guesswork.
+- Secret redaction is best effort (known key formats, `token=`/`secret:`/`password=` assignments, PEM blocks, URL passwords; `.env` and key files are left out of diffs). Review `.plumbcode/` before sharing it.
+- The next provider gets a brief, not the previous provider's conversation.
+- Ollama is advisory: `ollama run` prints text and cannot edit files, so such a session pauses for review.
 
 ## Running tests & CI
 
