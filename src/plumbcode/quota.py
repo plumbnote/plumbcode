@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -15,18 +16,23 @@ class QuotaSignal:
     matched_pattern: str = ""
 
 
-_RETRY_PATTERNS: list[tuple[re.Pattern[str], int]] = [
-    (re.compile(r"retry[-_\s]?after[:\s=]+(\d+)\s*(?:s|sec|secs|seconds?)?\b", re.IGNORECASE), 1),
-    (re.compile(r"(?:try\s+again|wait|reset(?:s)?|cooldown)\s+(?:in\s+)?(\d+)\s*(?:h|hr|hrs|hours?)\b", re.IGNORECASE), 3600),
-    (re.compile(r"(?:try\s+again|wait|reset(?:s)?|cooldown)\s+(?:in\s+)?(\d+)\s*(?:m|min|mins|minutes?)\b", re.IGNORECASE), 60),
-    (re.compile(r"(?:try\s+again|wait|reset(?:s)?|cooldown)\s+(?:in\s+)?(\d+)\s*(?:s|sec|secs|seconds?)\b", re.IGNORECASE), 1),
-]
+_RETRY_AFTER_RE = re.compile(r"retry[-_\s]?after[:\s=]+(\d+)\s*(?:s|sec|secs|seconds?)?\b", re.IGNORECASE)
+# "try again in 3 hours 12 minutes", "resets in 15m", "wait 1.2s"
+_WAIT_RE = re.compile(
+    r"(?:try\s+again|wait|resets?|cooldown)\s+(?:in\s+)?"
+    r"((?:\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)",
+    re.IGNORECASE,
+)
+_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([hms])", re.IGNORECASE)
+_UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1}
 
 _GENERIC_QUOTA_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bhttp\s*429\b|\bstatus\s*429\b|\berror\s*429\b|\b429\s+too\s+many\s+requests\b", re.IGNORECASE), "HTTP 429 rate limit exceeded"),
-    (re.compile(r"\brate\s*limit(?:ed|s|\s+exceeded)?\b", re.IGNORECASE), "Rate limit exceeded"),
+    # Matches "rate limit", "rate_limit_error", "rate-limited"; not "rate limiter" / "rate limiting".
+    (re.compile(r"\brate[\s_-]*limit(?:ed|s)?(?![a-z])", re.IGNORECASE), "Rate limit exceeded"),
     (re.compile(r"\bquota\s*(?:exceeded|exhausted|limit|reached)\b|\bexceeded\s+(?:your\s+)?(?:current\s+)?quota\b", re.IGNORECASE), "Quota exceeded"),
     (re.compile(r"\busage\s*(?:limit|cap|window)\s*(?:reached|exhausted|exceeded|closed)?\b", re.IGNORECASE), "Usage limit reached"),
+    (re.compile(r"\b(?:hit|reached|exceeded)\s+your\s+(?:[\w-]+\s+){0,2}limit\b|\b(?:session|weekly|daily|monthly|hourly|plan)\s+limit\s+reached\b", re.IGNORECASE), "Usage limit reached"),
     (re.compile(r"\btoo\s+many\s+requests\b", re.IGNORECASE), "Too many requests"),
     (re.compile(r"\binsufficient[_\s]+quota\b|\bbilling\s+(?:hard\s+)?limit\b|\bcredit\s+balance\s+is\s+too\s+low\b", re.IGNORECASE), "Billing or credit quota exhausted"),
     (re.compile(r"\brequests?\s+per\s+(?:min(?:ute)?|day|hour)\s+(?:limit|exceeded)\b|\bfree-models-per-min\b", re.IGNORECASE), "Per-window request limit exceeded"),
@@ -60,13 +66,47 @@ def parse_retry_after(text: str) -> int | None:
     """Extract a retry-after duration in seconds from provider output, if present."""
     if not text:
         return None
-    for pattern, multiplier in _RETRY_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            value = int(match.group(1))
-            if value > 0:
-                return value * multiplier
+    match = _RETRY_AFTER_RE.search(text)
+    if match and int(match.group(1)) > 0:
+        return int(match.group(1))
+    match = _WAIT_RE.search(text)
+    if match:
+        total = sum(
+            float(value) * _UNIT_SECONDS[unit.lower()]
+            for value, unit in _UNIT_RE.findall(match.group(1))
+        )
+        if total > 0:
+            return math.ceil(total)
     return None
+
+
+# Not usage limits: these must never trigger a cooldown or a handover.
+_AUTH_RE = re.compile(
+    r"invalid[\s_](?:x-)?api[\s_-]?key|incorrect\s+api\s+key|authentication[\s_](?:error|failed)"
+    r"|\bunauthorized\b|\b401\b|not\s+logged\s+in|please\s+run\s+/login|\blogin\s+required\b"
+    r"|(?:oauth\s+)?token\s+(?:has\s+)?expired|no\s+api\s+key|missing\s+api\s+key|credentials?\s+not\s+found",
+    re.IGNORECASE,
+)
+_NETWORK_RE = re.compile(
+    r"\bENOTFOUND\b|\bECONNREFUSED\b|\bECONNRESET\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|getaddrinfo"
+    r"|fetch\s+failed|connection\s+(?:error|refused|reset|timed\s+out)|network\s+is\s+unreachable"
+    r"|could\s+not\s+resolve\s+host|name\s+resolution|certificate\s+verify\s+failed"
+    r"|unable\s+to\s+get\s+local\s+issuer|socket\s+hang\s+up|error\s+sending\s+request|could\s+not\s+connect",
+    re.IGNORECASE,
+)
+
+
+def classify_failure(provider: str, output: str, exit_code: int | None = None) -> str:
+    """Classify a provider run: "ok", "quota", "auth", "network" or "error"."""
+    if exit_code == 0:
+        return "ok"
+    if detect_quota_signal(provider, output, exit_code=exit_code).detected:
+        return "quota"
+    if _AUTH_RE.search(output or ""):
+        return "auth"
+    if _NETWORK_RE.search(output or ""):
+        return "network"
+    return "error"
 
 
 def detect_quota_signal(

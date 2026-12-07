@@ -18,7 +18,7 @@ from .models import (
     ProviderResult,
     ProviderState,
 )
-from .quota import detect_quota_signal
+from .quota import classify_failure, detect_quota_signal
 from .runner import SubprocessOutcome, run_subprocess
 
 # ── Config / State file paths ────────────────────────────────────────────────
@@ -92,6 +92,10 @@ class ProviderAdapter:
     is_local: bool = False
     can_edit_files: bool = True
     default_command: str = ""
+    # How far this adapter's command line has been checked against the real CLI. One of
+    # "verified live on <date>", "verified against CLI help only on <date>", "simulated".
+    # Nothing here is "verified live": that needs a paid prompt, which the project does not run.
+    verification: str = "verified against CLI help only on 2026-12-08"
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self.config = config
@@ -115,7 +119,10 @@ class ProviderAdapter:
         return (
             "Continue the coding task in this Git workspace using the PlumbCode "
             "handover checkpoint below. Verify workspace state and any interrupted "
-            "commands before retrying.\n\n"
+            "commands before retrying. Never discard uncommitted changes "
+            "(no `git reset --hard`, `git clean`, `git checkout --`, `git stash drop`).\n"
+            "Record progress as you go so it survives the next limit: "
+            '`plumbcode checkpoint --step-done <step-id> --decision "<text>" --next-action "<text>"`.\n\n'
             f"{brief}"
         )
 
@@ -142,7 +149,6 @@ class ProviderAdapter:
     def _outcome_to_result(self, outcome: SubprocessOutcome) -> ProviderResult:
         safe_stdout = redact_secrets(outcome.stdout or "")
         safe_stderr = redact_secrets(outcome.stderr or "")
-        combined = f"{safe_stdout}\n{safe_stderr}".strip()
         cmd_str = redact_secrets(" ".join(outcome.command))
         if outcome.interrupted or outcome.timed_out:
             reason = "Provider execution timed out" if outcome.timed_out else "Provider execution interrupted"
@@ -199,7 +205,10 @@ class ProviderAdapter:
                 command_outcomes=[cmd_outcome],
             )
 
-        signal = detect_quota_signal(self.name, combined, exit_code=outcome.exit_code)
+        # Limit messages arrive at the end of the output; scanning only the tails keeps
+        # earlier model text that merely mentions "rate limit" from triggering a handover.
+        tail = f"{safe_stdout[-2000:]}\n{safe_stderr[-2000:]}"
+        signal = detect_quota_signal(self.name, tail, exit_code=outcome.exit_code)
         if signal.detected:
             cmd_outcome = CommandOutcome(
                 command=cmd_str,
@@ -219,6 +228,15 @@ class ProviderAdapter:
             )
 
         err_summary = (safe_stderr.strip() or safe_stdout.strip() or f"exit code {outcome.exit_code}")[:240]
+        # Auth and network failures are not usage limits: no cooldown, no handover, an actionable reason.
+        kind = classify_failure(self.name, tail, outcome.exit_code)
+        if kind == "auth":
+            err_summary = (
+                f"Authentication failure (log in with the {self.display_name} CLI, "
+                f"then `plumbcode resume --run`): {err_summary}"
+            )
+        elif kind == "network":
+            err_summary = f"Network problem (check connectivity, then `plumbcode resume --run`): {err_summary}"
         cmd_outcome = CommandOutcome(
             command=cmd_str,
             exit_code=outcome.exit_code,
@@ -320,7 +338,8 @@ class OllamaAdapter(ProviderAdapter):
         host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
         if not host.startswith(("http://", "https://")):
             host = f"http://{host}"
-        return host.rstrip("/")
+        # OLLAMA_HOST=0.0.0.0 is a server bind address; clients must dial loopback.
+        return host.rstrip("/").replace("//0.0.0.0", "//127.0.0.1", 1)
 
     def check_available(self) -> Tuple[bool, str]:
         url = f"{self._server_url()}/api/tags"
