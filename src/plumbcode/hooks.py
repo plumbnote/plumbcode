@@ -37,6 +37,18 @@ class HookOutcome:
         }
 
 
+def split_command(raw_cmd: str) -> list[str]:
+    """Split a configured command line into argv without a shell (raises ValueError on bad quoting)."""
+    is_posix = os.name != "nt"
+    argv = shlex.split(raw_cmd, posix=is_posix)
+    if not is_posix:
+        argv = [
+            arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in ('"', "'") else arg
+            for arg in argv
+        ]
+    return argv
+
+
 def run_hooks(
     hook_name: str,
     commands: list[str],
@@ -65,13 +77,7 @@ def run_hooks(
         if not isinstance(raw_cmd, str) or not raw_cmd.strip():
             continue
         try:
-            is_posix = os.name != "nt"
-            argv = shlex.split(raw_cmd, posix=is_posix)
-            if not is_posix:
-                argv = [
-                    arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in ('"', "'") else arg
-                    for arg in argv
-                ]
+            argv = split_command(raw_cmd)
         except ValueError as exc:
             outcomes.append(
                 HookOutcome(

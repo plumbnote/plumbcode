@@ -5,10 +5,14 @@ from pathlib import Path
 from typing import Callable
 
 from plumbcode.checkpoint import CheckpointStore
-from plumbcode.hooks import run_hooks
+from plumbcode.hooks import run_hooks, split_command
 from plumbcode.ledger import LedgerEntry, LedgerStore
-from plumbcode.models import Checkpoint, HandoverEvent, ProviderConfig, ProviderResult
+from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
 from plumbcode.providers import ProviderRouter
+from plumbcode.runner import SubprocessOutcome, run_subprocess
+
+
+VERIFY_TIMEOUT_SECONDS = 600
 
 
 def _utc_now() -> str:
@@ -275,15 +279,54 @@ class SessionEngine:
         checkpoint.updated_at = _utc_now()
         self.store.save(checkpoint)
 
+    def _verify(self, checkpoint: Checkpoint) -> bool | None:
+        """Run the configured ``verify_command`` and record the real result as evidence.
+
+        Returns None when no command is configured, otherwise whether it passed.
+        """
+        raw = self.router.config.verify_command.strip()
+        if not raw:
+            return None
+        try:
+            argv = split_command(raw)
+            if not argv:
+                raise ValueError("empty command")
+            res = run_subprocess(argv, cwd=self.workspace_dir, timeout_seconds=VERIFY_TIMEOUT_SECONDS)
+        except ValueError as exc:
+            res = SubprocessOutcome(command=[raw], exit_code=2, stderr=f"Invalid verify_command: {exc}")
+        passed = res.exit_code == 0
+        status = "interrupted" if (res.timed_out or res.interrupted) else ("passed" if passed else "failed")
+        lines = [ln.strip() for ln in (res.stdout.splitlines() + res.stderr.splitlines()) if ln.strip()]
+        # Prefer the assertion line (unittest "AssertionError", pytest "E   ...") over the tail.
+        summary = next(
+            (ln for ln in lines if ln.startswith(("AssertionError", "E  "))),
+            lines[-1] if lines else f"exit {res.exit_code}",
+        )
+        self.store.record_command(
+            checkpoint,
+            CommandOutcome(
+                command=raw,
+                exit_code=res.exit_code,
+                status=status,
+                summary=f"[verify] {summary}"[:240],
+                stdout_tail=res.stdout[-500:],
+                stderr_tail=res.stderr[-500:],
+                timestamp=_utc_now(),
+            ),
+        )
+        return passed
+
     def run_with_handover(
         self,
         checkpoint: Checkpoint,
         adapters: dict[str, object],
         max_handovers: int = 4,
+        max_runs: int = 20,
         on_event: Callable[[dict], None] | None = None,
     ) -> tuple[Checkpoint, list[dict]]:
         event_log: list[dict] = []
         handovers_done = 0
+        runs_done = 0
         unavailable_providers: set[str] = set()
 
         def _emit(entry: dict, record: bool = True) -> None:
@@ -402,7 +445,20 @@ class SessionEngine:
                 },
                 record=False,
             )
+            # Hard bound on provider invocations: no status sequence can loop forever.
+            if runs_done >= max_runs:
+                checkpoint.status = "paused"
+                checkpoint.pause_reason = f"Maximum provider runs reached ({max_runs})"
+                self.store.save(checkpoint)
+                break
+            runs_done += 1
+            self.store.save(checkpoint)
             result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
+            try:
+                # The provider may have recorded progress through `plumbcode checkpoint`; keep it.
+                checkpoint = self.store.load(checkpoint.session_id)
+            except (FileNotFoundError, ValueError):
+                pass
             self._apply_provider_result(checkpoint, result)
             self.store.refresh_workspace(checkpoint)
             self.ledger.append(
@@ -426,6 +482,21 @@ class SessionEngine:
             )
 
             if result.status == "completed":
+                verified = self._verify(checkpoint)
+                if verified is False:
+                    # Never report success the tests contradict.
+                    checkpoint.status = "paused"
+                    checkpoint.pause_reason = (
+                        f"{provider_name} reported completion but verification failed "
+                        f"(`{self.router.config.verify_command}`); review, then `plumbcode resume --run`"
+                    )
+                    self.store.save(checkpoint)
+                    _emit({"provider": provider_name, "status": "failed", "summary": checkpoint.pause_reason})
+                    break
+                if verified is None and checkpoint.command_outcomes:
+                    checkpoint.command_outcomes[-1].summary += (
+                        " (exit code only; set verify_command to have PlumbCode confirm it)"
+                    )
                 checkpoint.status = "completed"
                 for step in checkpoint.plan:
                     if step.status != "completed":
@@ -459,6 +530,8 @@ class SessionEngine:
             if result.status == "quota_limited":
                 checkpoint.status = "active"
                 self.store.save(checkpoint)
+                # Capture real test evidence for the next provider before handing over.
+                self._verify(checkpoint)
                 checkpoint, next_provider = self.handover(
                     session_id=checkpoint.session_id,
                     reason=result.summary or "usage limit reached",

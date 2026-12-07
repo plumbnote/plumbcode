@@ -90,6 +90,8 @@ class ProjectConfig:
     local_only: bool = False
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     hooks: dict[str, list[str]] = field(default_factory=dict)
+    # Optional test command PlumbCode runs itself to capture evidence at a limit and to confirm completion.
+    verify_command: str = ""
 
     @classmethod
     def default(cls) -> ProjectConfig:
@@ -287,6 +289,7 @@ def _project_config_from_dict(cls, data: Any) -> ProjectConfig:
         local_only=bool(data.get("local_only", False)),
         providers=providers,
         hooks=hooks,
+        verify_command=str(data.get("verify_command") or ""),
     )
 
 
