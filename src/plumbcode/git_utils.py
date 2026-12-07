@@ -5,6 +5,11 @@ from pathlib import Path
 
 from .models import WorkspaceSnapshot
 
+_SECRET_FILE_EXCLUDES = [
+    f":(exclude,glob)**/{pattern}"
+    for pattern in (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "credentials*.json")
+]
+
 
 def capture_workspace_snapshot(
     workspace_dir: Path, max_diff_chars: int = 4000
@@ -60,7 +65,8 @@ def capture_workspace_snapshot(
     snapshot.diff_stat = run_git(["diff", "--stat"])
 
     # Get truncated diff
-    full_diff = run_git(["diff"])
+    # Secret-bearing files are listed by name above but their contents never enter a checkpoint.
+    full_diff = run_git(["diff", "--", ".", *_SECRET_FILE_EXCLUDES])
     if len(full_diff) > max_diff_chars:
         snapshot.diff_excerpt = full_diff[:max_diff_chars] + "\n... (truncated)"
     else:

@@ -14,14 +14,34 @@ from .models import (
 )
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"),
     re.compile(r"\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bgsk_[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{16,}"),
-    re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|secret[_-]?key|password)\s*[:=]\s*[\"']?)[A-Za-z0-9._/-]{12,}"),
+    # user:password@host in URLs
+    re.compile(r"(://[^/\s:@]+:)[^@\s/]{3,}(?=@)"),
+    # --api-key VALUE / --token=VALUE command-line flags
+    re.compile(r"(?i)(--?(?:api[_-]?key|token|secret|password)[=\s]+)[^\s\"']{8,}"),
 )
+
+# NAME=value / "name": "value" where NAME mentions a key, token, secret or password.
+_ASSIGNMENT_RE = re.compile(
+    r"(?i)([\w.-]*(?:api[_-]?key|token|secret|password|passwd)[\w-]*[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{8,})"
+)
+# Values that are code or placeholders, not secrets: os.environ.get(...), settings.api_key, $VAR, <your-key>.
+_NOT_A_SECRET_RE = re.compile(r".*\(|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|[$<{%].*|\[REDACTED\].*")
+
+
+def _redact_assignment(match: re.Match[str]) -> str:
+    if _NOT_A_SECRET_RE.fullmatch(match.group(2)):
+        return match.group(0)
+    return f"{match.group(1)}[REDACTED]"
 
 
 def redact_secrets(text: str) -> str:
@@ -34,11 +54,15 @@ def redact_secrets(text: str) -> str:
             cleaned = pattern.sub(r"\1[REDACTED]", cleaned)
         else:
             cleaned = pattern.sub("[REDACTED]", cleaned)
-    return cleaned
+    return _ASSIGNMENT_RE.sub(_redact_assignment, cleaned)
 
 
 def _sanitize_checkpoint(checkpoint: Checkpoint) -> None:
     """Redact any secret-like tokens in checkpoint text fields in-place before writing."""
+    checkpoint.goal = redact_secrets(checkpoint.goal)
+    checkpoint.acceptance_criteria = [redact_secrets(c) for c in checkpoint.acceptance_criteria]
+    for step in checkpoint.plan:
+        step.description = redact_secrets(step.description)
     checkpoint.next_action = redact_secrets(checkpoint.next_action)
     if checkpoint.pause_reason:
         checkpoint.pause_reason = redact_secrets(checkpoint.pause_reason)
@@ -270,6 +294,11 @@ class CheckpointStore:
         if workspace.diff_stat:
             lines.append("Diff stat:")
             lines.append(workspace.diff_stat)
+        if workspace.diff_excerpt:
+            lines.append("Uncommitted diff (secret files excluded, long diffs truncated):")
+            lines.append("```diff")
+            lines.append(workspace.diff_excerpt)
+            lines.append("```")
         lines.append("")
         lines.append("## Evidence / Command Outcomes")
         if checkpoint.command_outcomes:
@@ -309,4 +338,6 @@ class CheckpointStore:
             )
             lines.append("")
 
-        return "\n".join(lines)
+        # Checkpoints are redacted on save; redact again here so a brief rendered from an
+        # unsaved checkpoint can never carry a secret to the next provider.
+        return redact_secrets("\n".join(lines))
