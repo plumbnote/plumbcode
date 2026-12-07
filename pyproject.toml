@@ -38,10 +38,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/stepan4002/plumbcode"
-Repository = "https://github.com/stepan4002/plumbcode"
-Issues = "https://github.com/stepan4002/plumbcode/issues"
-Changelog = "https://github.com/stepan4002/plumbcode/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/plumbnote/plumbcode"
+Repository = "https://github.com/plumbnote/plumbcode"
+Issues = "https://github.com/plumbnote/plumbcode/issues"
+Changelog = "https://github.com/plumbnote/plumbcode/blob/main/CHANGELOG.md"
 
 [project.scripts]
 plumbcode = "plumbcode.cli:main"

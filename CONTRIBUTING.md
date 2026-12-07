@@ -5,7 +5,7 @@ Thank you for contributing to PlumbCode!
 ## Development Setup
 
 ```bash
-git clone https://github.com/stepan4002/plumbcode.git
+git clone https://github.com/plumbnote/plumbcode.git
 cd plumbcode
 pip install -e ".[dev]"
 pytest -v

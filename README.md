@@ -2,8 +2,8 @@
 
 # PlumbCode
 
-[![CI](https://github.com/stepan4002/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/stepan4002/plumbcode/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/stepan4002/plumbcode)](https://github.com/stepan4002/plumbcode/releases)
+[![CI](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/plumbnote/plumbcode)](https://github.com/plumbnote/plumbcode/releases)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
@@ -15,13 +15,13 @@
 **macOS / Linux / WSL**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.ps1 | iex
 ```
 
 Then, inside any Git repo:
@@ -71,7 +71,7 @@ plumbcode demo            # run the reproducible CSV EOF quota-handover demo
 From source instead (for development):
 
 ```bash
-git clone https://github.com/stepan4002/plumbcode.git
+git clone https://github.com/plumbnote/plumbcode.git
 cd plumbcode
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -257,8 +257,8 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `pl
 
 ## More from Plumbnote
 
-- **[PlumbCheck](https://github.com/stepan4002/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
-- All projects: [github.com/stepan4002](https://github.com/stepan4002) · [plumbnote.com](https://plumbnote.com)
+- **[PlumbCheck](https://github.com/plumbnote/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
+- All projects: [github.com/plumbnote](https://github.com/plumbnote) · [plumbnote.com](https://plumbnote.com)
 
 ## License
 

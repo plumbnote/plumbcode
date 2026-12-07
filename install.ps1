@@ -1,5 +1,5 @@
 # PlumbCode installer for Windows (PowerShell 5.1+ / 7+).
-#   irm https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.ps1 | iex
 #
 # Env overrides:
 #   PLUMBCODE_REF     git ref to install (default: main)
@@ -11,7 +11,7 @@
     $ErrorActionPreference = 'Stop'
 
     $ref = if ($env:PLUMBCODE_REF) { $env:PLUMBCODE_REF } else { 'main' }
-    $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "git+https://github.com/stepan4002/plumbcode.git@$ref" }
+    $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "git+https://github.com/plumbnote/plumbcode.git@$ref" }
 
     function Write-Step($msg) { Write-Host "plumbcode-install: $msg" }
 

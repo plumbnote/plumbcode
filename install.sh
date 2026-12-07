@@ -1,6 +1,6 @@
 #!/bin/sh
 # PlumbCode installer for macOS / Linux / WSL / Git Bash.
-#   curl -fsSL https://raw.githubusercontent.com/stepan4002/plumbcode/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 #
 # Env overrides:
 #   PLUMBCODE_REF     git ref to install (default: main)
@@ -9,7 +9,7 @@
 set -eu
 
 REF="${PLUMBCODE_REF:-main}"
-SRC="${PLUMBCODE_SOURCE:-git+https://github.com/stepan4002/plumbcode.git@$REF}"
+SRC="${PLUMBCODE_SOURCE:-git+https://github.com/plumbnote/plumbcode.git@$REF}"
 BIN_DIR="$HOME/.local/bin"
 
 say() { printf '%s\n' "plumbcode-install: $*"; }

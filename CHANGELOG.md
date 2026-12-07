@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reproducible CSV parser handover demo with simulated quota limit and real `pytest` execution.
 - Initial README, assets, and unit tests for checkpoints, routing, and CLI/demo flows.
 
-[Unreleased]: https://github.com/stepan4002/plumbcode/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/stepan4002/plumbcode/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/stepan4002/plumbcode/compare/2d75a71...v1.0.0
-[0.1.0]: https://github.com/stepan4002/plumbcode/commit/2d75a71
+[Unreleased]: https://github.com/plumbnote/plumbcode/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/plumbnote/plumbcode/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/plumbnote/plumbcode/compare/2d75a71...v1.0.0
+[0.1.0]: https://github.com/plumbnote/plumbcode/commit/2d75a71

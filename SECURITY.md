@@ -21,4 +21,4 @@
 
 ## Reporting a Vulnerability
 
-Please report security issues privately via GitHub Security Advisories on `stepan4002/plumbcode` rather than opening a public issue. Include reproduction steps, affected version, and any suggested mitigation.
+Please report security issues privately via GitHub Security Advisories on `plumbnote/plumbcode` rather than opening a public issue. Include reproduction steps, affected version, and any suggested mitigation.
