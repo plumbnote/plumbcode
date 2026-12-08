@@ -286,7 +286,7 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
     try:
         checkpoint = store.load(args.session)
     except FileNotFoundError as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
 
     if args.brief:
         print(clean_multiline(store.render_handover_brief(checkpoint)))
@@ -347,7 +347,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     try:
         checkpoint = store.load(args.session)
     except FileNotFoundError as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
 
     payload = {
         "session_id": checkpoint.session_id,
@@ -374,7 +374,7 @@ def _cmd_timeline(args: argparse.Namespace) -> int:
     try:
         checkpoint = store.load(args.session)
     except FileNotFoundError as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
 
     if args.json:
         payload = {
@@ -529,7 +529,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     try:
         existing_cp = engine.store.load(session_id)
     except FileNotFoundError as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
 
     run = getattr(args, "run", False)
     if run and existing_cp.status == "completed":
@@ -584,7 +584,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     try:
         checkpoint = engine.store.load(args.session)
     except FileNotFoundError as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
     refused = _require_trust(args, workspace, router.config)
     if refused is not None:
         return refused
@@ -713,7 +713,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Try it:  plumbcode demo        (simulated providers, no accounts)\n"
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
-            "Exit codes: 0 ok, 1 not completed / not found, 2 bad input or corrupt state, 130 interrupted."
+            "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified), "
+            "2 could not do it (bad input, no session, busy workspace, corrupt state), 130 interrupted."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -911,7 +912,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\nInterrupted. Checkpoints are written atomically; continue with `plumbcode resume`.", file=sys.stderr)
         return 130
     except (FileNotFoundError, WorkspaceBusyError) as exc:
-        return _fail(exc)
+        return _fail(exc, code=2)
     except ValueError as exc:
         # Corrupt .plumbcode JSON: the message names the file and how to recover.
         return _fail(exc, code=2)

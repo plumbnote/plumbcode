@@ -425,7 +425,7 @@ def test_bad_cli_input_exits_2_on_stderr(tmp_path: Path, capsys):
 
 def test_global_flags_work_after_the_subcommand(tmp_path: Path, capsys):
     assert main(["init", "--workspace", str(tmp_path)]) == 0
-    assert main(["status", "--workspace", str(tmp_path), "--no-color"]) == 1  # no session yet
+    assert main(["status", "--workspace", str(tmp_path), "--no-color"]) == 2  # no session yet
     assert "plumbcode start" in capsys.readouterr().err
 
 
@@ -537,3 +537,14 @@ def test_record_cmd_accepts_documented_statuses(tmp_path: Path):
         command="pytest", exit_code=1, status="failed", summary="1 failed",
         timestamp=CheckpointStore(tmp_path).load().command_outcomes[-1].timestamp,
     )
+
+
+def test_busy_workspace_exits_2(tmp_path: Path, monkeypatch, capsys):
+    from plumbcode import cli
+
+    def busy(_args):
+        raise WorkspaceBusyError("Another `plumbcode run` is already running")
+
+    monkeypatch.setattr(cli, "_cmd_status", busy)
+    assert main(["status", "--workspace", str(tmp_path)]) == 2
+    assert "already running" in capsys.readouterr().err

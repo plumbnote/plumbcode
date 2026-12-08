@@ -720,7 +720,7 @@ class TestCLIUX:
 
     @pytest.mark.parametrize("command", ["timeline", "status", "run"])
     def test_missing_session_fails(self, git_workspace: Path, command: str):
-        assert main(["--workspace", str(git_workspace), command]) == 1
+        assert main(["--workspace", str(git_workspace), command]) == 2
 
     def test_status_and_providers_render(self, git_workspace: Path, capsys):
         base = ["--workspace", str(git_workspace), "--no-color"]

@@ -437,7 +437,7 @@ def test_missing_session_error_goes_to_stderr_with_next_step(tmp_path: Path, cap
     base = _ws(tmp_path)
     capsys.readouterr()
     for command in (["status"], ["timeline"], ["handover"], ["run"]):
-        assert main(base + command) == 1
+        assert main(base + command) == 2
         captured = capsys.readouterr()
         assert "plumbcode start --goal" in captured.err and "Traceback" not in captured.err
 

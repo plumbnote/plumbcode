@@ -208,7 +208,18 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 
 Global flags: `--workspace PATH` and `--no-color` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
-Exit codes: `0` success, `1` the session did not complete (including `unverified`) or was not found, `2` bad input or a corrupt state file (the message names the file), `130` interrupted with Ctrl+C. Errors go to stderr.
+Exit codes, the same in every Plumb app (errors go to stderr):
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | The check ran and found something (a broken handoff, a rejected or unconfirmed repair, a failed gate). |
+| 2 | Could not do it: wrong command line, or bad, missing, empty or corrupt input, an unknown app, or the operation or fetch failed. |
+| 3 | PlumbGate only: the call is held for approval. |
+| 4 | PlumbGate only: the call is denied. |
+| 130 | Interrupted (Ctrl+C). |
+
+In PlumbCode, `1` means the session did not complete (including `unverified`), and `2` also covers a missing session, a workspace that another PlumbCode run is using, and a corrupt state file (the message names the file).
 
 ## Multi-provider configuration
 

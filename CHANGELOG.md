@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Work since 1.1.0, on `main`; not tagged or published.
 
+### Upgrade notes (breaking)
+
+- Exit codes follow the table shared by all Plumb apps (README, "Exit codes"). A missing session or checkpoint (`status`, `timeline`, `handover`, `run`, `checkpoint`, `resume`) and a workspace that is busy now exit `2` (were `1`). `1` still means the session did not complete or is unverified.
+
 ### Added
 
 - Trust gate for executable config: `command`, `extra_args`, `verify_command`, `hooks` and `allow_auto_approve` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.
