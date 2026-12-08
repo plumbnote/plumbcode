@@ -220,7 +220,7 @@ def _run(tmp_path: Path, result: ProviderResult, verify_command: str = ""):
 
 def test_exit_code_only_note_is_not_attached_to_an_older_outcome(tmp_path: Path):
     final = _run(tmp_path, ProviderResult(provider="a", status="completed", summary="done"))
-    assert final.status == "completed"
+    assert final.status == "unverified"
     assert final.command_outcomes[0].summary == "from the previous provider"
 
 
@@ -236,10 +236,10 @@ def test_unverified_completion_is_shown_as_unverified_everywhere(tmp_path: Path,
     assert final.verified is False
     assert CheckpointStore(tmp_path).load(final.session_id).verified is False
     for rendered in (render_status_panel(final, use_color=False), render_handover_timeline(final, use_color=False)):
-        assert "[COMPLETED (UNVERIFIED)]" in rendered
+        assert "[UNVERIFIED]" in rendered
     base = ["--no-color", "--workspace", str(tmp_path)]
     assert main(base + ["history"]) == 0
-    assert "COMPLETED (UNVERIFIED)" in capsys.readouterr().out
+    assert "UNVERIFIED" in capsys.readouterr().out
     assert main(base + ["status", "--json"]) == 0
     assert '"verified": false' in capsys.readouterr().out
 

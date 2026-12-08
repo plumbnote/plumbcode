@@ -156,7 +156,7 @@ class TestRealAdaptersMockedExecution:
     def test_ollama_adapter_command_includes_model(self, tmp_path: Path):
         store = CheckpointStore(tmp_path)
         cp = store.create(goal="Local fix", plan_steps=["step 1"])
-        cfg = ProviderConfig(name="ollama", display_name="Ollama", local=True, command="ollama", model="qwen2.5-coder:7b")
+        cfg = ProviderConfig(name="ollama", display_name="Ollama", command="ollama", model="qwen2.5-coder:7b")
         adapter = OllamaAdapter(cfg)
 
         with patch("plumbcode.providers.run_subprocess") as mock_run:
@@ -241,7 +241,9 @@ class TestAtomicCheckpointsAndRecovery:
                     summary="OpenCode completed the task",
                 )
 
-        router = ProviderRouter(tmp_path, config=ProjectConfig.default())
+        config = ProjectConfig.default()
+        config.allow_auto_approve = True  # kimi-code is only routed to automatically with this opt-in
+        router = ProviderRouter(tmp_path, config=config)
         engine = SessionEngine(tmp_path, router=router)
         cp = engine.start_session(goal="Multi-hop task", plan_steps=["Finish work"])
         adapters = {
@@ -251,7 +253,7 @@ class TestAtomicCheckpointsAndRecovery:
             "opencode": CompletingAdapter(),
         }
         final_cp, _ = engine.run_with_handover(cp, adapters, max_handovers=5)
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "opencode"
         assert len(final_cp.handover_history) == 3
         assert [h.from_provider for h in final_cp.handover_history] == [
@@ -354,7 +356,7 @@ class TestReviewerBlockerRegressions:
             cp,
             {"claude-code": MissingCLIAdapter(), "codex": WorkingSecondAdapter()},
         )
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "codex"
         assert router.is_cooling_down("claude-code")[0] is False
         assert len(final_cp.handover_history) == 1
@@ -432,7 +434,7 @@ class TestReviewerBlockerRegressions:
         cp = engine.start_session(goal="Handle UTF-8 handover", plan_steps=["Finish fix"])
         final_cp, _ = engine.run_with_handover(cp, router.get_adapters())
 
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "codex"
         assert len(final_cp.handover_history) == 1
         assert final_cp.handover_history[0].cooldown_seconds == 300

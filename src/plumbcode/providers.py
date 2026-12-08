@@ -4,12 +4,14 @@ import datetime
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import List, Set, Tuple
 
-from .checkpoint import CheckpointStore, atomic_write_text, redact_secrets
+from .checkpoint import CheckpointStore, atomic_write_text, ensure_state_dir, redact_secrets
 from .models import (
+    DEFAULT_TIMEOUT_SECONDS,
     Checkpoint,
     CommandOutcome,
     ProjectConfig,
@@ -47,16 +49,20 @@ def load_config(workspace_dir: Path) -> ProjectConfig:
     """Load project config from <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
     if config_path.exists():
-        return ProjectConfig.from_dict(
-            read_json(config_path, "Fix it, or delete it and run `plumbcode init`.")
-        )
+        recover = "Fix it, or delete it and run `plumbcode init`."
+        try:
+            return ProjectConfig.from_dict(read_json(config_path, recover))
+        except ValueError as exc:
+            if str(config_path) in str(exc):
+                raise
+            raise ValueError(f"{config_path}: {exc}. {recover}") from exc
     return ProjectConfig.default()
 
 
 def save_config(workspace_dir: Path, config: ProjectConfig) -> Path:
     """Atomically save project config to <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
-    config_path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_state_dir(workspace_dir)
     atomic_write_text(config_path, json.dumps(config.to_dict(), indent=2))
     return config_path
 
@@ -65,17 +71,21 @@ def load_provider_state(workspace_dir: Path) -> dict[str, ProviderState]:
     """Load provider state from <workspace_dir>/.plumbcode/provider_state.json."""
     state_path = _state_file(workspace_dir)
     if state_path.exists():
-        data = read_json(state_path, "Delete it to reset provider cooldowns.")
+        recover = "Delete it to reset provider cooldowns."
+        data = read_json(state_path, recover)
         if not isinstance(data, dict):
-            return {}
-        return {name: ProviderState.from_dict(state) for name, state in data.items()}
+            raise ValueError(f"{state_path} must hold a JSON object. {recover}")
+        try:
+            return {name: ProviderState.from_dict(state, where=name) for name, state in data.items()}
+        except ValueError as exc:
+            raise ValueError(f"{state_path}: {exc}. {recover}") from exc
     return {}
 
 
 def save_provider_state(workspace_dir: Path, states: dict[str, ProviderState]) -> Path:
     """Atomically save provider state to <workspace_dir>/.plumbcode/provider_state.json."""
     state_path = _state_file(workspace_dir)
-    state_path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_state_dir(workspace_dir)
     data = {name: state.to_dict() for name, state in states.items()}
     atomic_write_text(state_path, json.dumps(data, indent=2))
     return state_path
@@ -83,6 +93,23 @@ def save_provider_state(workspace_dir: Path, states: dict[str, ProviderState]) -
 
 def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+VENDOR_SECRET_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "MOONSHOT_API_KEY",
+    "KIMI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GROQ_API_KEY",
+    "OPENROUTER_API_KEY",
+    "MISTRAL_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "XAI_API_KEY",
+    "ZAI_API_KEY",
+)
 
 
 # ── ProviderAdapter base class ───────────────────────────────────────────────
@@ -100,8 +127,21 @@ class ProviderAdapter:
     # Nothing here is "verified live": that needs a paid prompt, which the project does not run.
     verification: str = "verified against CLI help only on 2026-12-08"
 
+    # True when the CLI's headless mode approves every tool call by itself. Such a provider is
+    # never picked automatically (start or handover) unless the config sets allow_auto_approve.
+    auto_approves: bool = False
+    # Vendor API-key variables this CLI may use; every other vendor's key is removed from its env.
+    # None means "uses many vendors" (OpenCode), so nothing is removed.
+    own_secret_env: frozenset[str] | None = frozenset()
+
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self.config = config
+
+    def foreign_secret_env(self) -> set[str]:
+        """Other vendors' API keys: never handed to this CLI (limits what a prompt injection can leak)."""
+        if self.own_secret_env is None:
+            return set()
+        return set(VENDOR_SECRET_ENV) - set(self.own_secret_env)
 
     @property
     def command_name(self) -> str:
@@ -110,10 +150,11 @@ class ProviderAdapter:
         return self.default_command
 
     @property
-    def timeout_seconds(self) -> int:
-        if self.config and self.config.timeout_seconds:
-            return self.config.timeout_seconds
-        return 300
+    def timeout_seconds(self) -> int | None:
+        """Seconds before a run is stopped; None (config value 0) means no limit."""
+        if self.config is None:
+            return DEFAULT_TIMEOUT_SECONDS
+        return self.config.timeout_seconds if self.config.timeout_seconds > 0 else None
 
     def build_handover_prompt(self, checkpoint: Checkpoint, workspace_dir: Path) -> str:
         """Render a structured handover prompt from the current checkpoint."""
@@ -259,7 +300,7 @@ class ProviderAdapter:
         """Execute the provider CLI subprocess with the checkpoint handover prompt."""
         prompt = self.build_handover_prompt(checkpoint, workspace_dir)
         brief_path = Path(workspace_dir) / ".plumbcode" / "handover_brief.md"
-        brief_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_state_dir(workspace_dir)
         brief_path.write_text(prompt, encoding="utf-8")
         # Pass a single-line instruction on argv (safe for Windows .cmd shims)
         # and deliver the full multiline handover brief via stdin + brief file.
@@ -273,6 +314,7 @@ class ProviderAdapter:
             cwd=workspace_dir,
             stdin_text=prompt,
             timeout_seconds=self.timeout_seconds,
+            drop_env=self.foreign_secret_env(),
         )
         return self._outcome_to_result(outcome)
 
@@ -284,6 +326,7 @@ class ClaudeCodeAdapter(ProviderAdapter):
     display_name = "Claude Code"
     is_local = False
     default_command = "claude"
+    own_secret_env = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
@@ -295,6 +338,7 @@ class CodexAdapter(ProviderAdapter):
     display_name = "Codex"
     is_local = False
     default_command = "codex"
+    own_secret_env = frozenset({"OPENAI_API_KEY"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
@@ -306,6 +350,9 @@ class KimiCodeAdapter(ProviderAdapter):
     display_name = "Kimi Code"
     is_local = False
     default_command = "kimi"
+    own_secret_env = frozenset({"MOONSHOT_API_KEY", "KIMI_API_KEY"})
+    # `kimi --print` implies --yolo (per `kimi --help`): every tool call is approved.
+    auto_approves = True
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
@@ -317,6 +364,7 @@ class OpenCodeAdapter(ProviderAdapter):
     display_name = "OpenCode"
     is_local = False
     default_command = "opencode"
+    own_secret_env = None  # routes to many vendors itself
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
@@ -326,9 +374,16 @@ class OpenCodeAdapter(ProviderAdapter):
 class OllamaAdapter(ProviderAdapter):
     name = "ollama"
     display_name = "Ollama"
-    is_local = True
     can_edit_files = False
     default_command = "ollama"
+
+    @property
+    def is_local(self) -> bool:
+        """Local only when the server is on loopback and the model is not an Ollama cloud model."""
+        host = urllib.parse.urlsplit(self._server_url()).hostname or ""
+        loopback = host == "localhost" or host == "::1" or host.startswith("127.")
+        # Cloud models are tagged `:cloud` or `...-cloud` (e.g. `gpt-oss:120b-cloud`) and run on ollama.com.
+        return loopback and not self.model_name.lower().endswith(("-cloud", ":cloud"))
 
     @property
     def model_name(self) -> str:
@@ -344,6 +399,9 @@ class OllamaAdapter(ProviderAdapter):
         return host.rstrip("/").replace("//0.0.0.0", "//127.0.0.1", 1)
 
     def check_available(self) -> Tuple[bool, str]:
+        # The run itself goes through the `ollama` CLI, so a responding server is not enough.
+        if not resolve_executable(self.command_name):
+            return False, f"CLI '{self.command_name}' not found on PATH"
         url = f"{self._server_url()}/api/tags"
         try:
             req = urllib.request.Request(url, method="GET")
@@ -456,37 +514,42 @@ class ProviderRouter:
 
     # ── Provider selection ────────────────────────────────────────────────
 
+    def is_local(self, provider_name: str) -> bool:
+        """Local-only is decided by the adapter's identity, never by an editable config flag."""
+        adapter = self._default_adapters.get(provider_name)
+        return bool(adapter is not None and adapter.is_local)
+
+    def eligible(self, provider_name: str, now: datetime.datetime | None = None) -> ProviderConfig | None:
+        """The provider's config if it may be routed to now (enabled, local-only rule, no cooldown)."""
+        cfg = self.config.providers.get(provider_name)
+        if cfg is None or not cfg.enabled:
+            return None
+        if self.config.local_only and not self.is_local(provider_name):
+            return None
+        if self.is_cooling_down(provider_name, now=now)[0]:
+            return None
+        return cfg
+
     def select_next(
         self,
         exclude: Set[str] | None = None,
-        required_capabilities: List[str] | None = None,
         check_availability: bool = False,
         now: datetime.datetime | None = None,
     ) -> ProviderConfig | None:
-        if now is None:
-            now = datetime.datetime.now(datetime.timezone.utc)
+        """First eligible provider in `provider_order`; the single selector the engine uses too."""
         exclude = exclude or set()
         for provider_name in self.config.provider_order:
             if provider_name in exclude:
                 continue
-            cfg = self.config.providers.get(provider_name)
-            if cfg is None or not cfg.enabled:
+            cfg = self.eligible(provider_name, now=now)
+            if cfg is None:
                 continue
-            if self.config.local_only and not cfg.local:
-                continue
-            cooling, _ = self.is_cooling_down(provider_name, now=now)
-            if cooling:
+            adapter = self._default_adapters.get(provider_name)
+            if adapter is not None and adapter.auto_approves and not self.config.allow_auto_approve:
+                # Never escalate to an approve-everything CLI without an explicit opt-in.
                 continue
             if check_availability:
-                adapter = self._default_adapters.get(provider_name)
-                if adapter is None:
-                    continue
-                is_available, _ = adapter.check_available()
-                if not is_available:
-                    continue
-            if required_capabilities:
-                provider_capabilities = cfg.capabilities or []
-                if not all(cap in provider_capabilities for cap in required_capabilities):
+                if adapter is None or not adapter.check_available()[0]:
                     continue
             return cfg
         return None
@@ -513,7 +576,7 @@ class ProviderRouter:
             if not cfg.enabled:
                 available = False
                 reason = "disabled"
-            elif self.config.local_only and not cfg.local:
+            elif self.config.local_only and not self.is_local(provider_name):
                 available = False
                 reason = "blocked by local-only mode"
             elif cooling:
@@ -525,12 +588,14 @@ class ProviderRouter:
                     reason = "no adapter"
                 else:
                     available, reason = adapter.check_available()
+            if available and adapter is not None and adapter.auto_approves and not self.config.allow_auto_approve:
+                reason = "manual only: approves every action (--provider, or allow_auto_approve)"
             result.append(
                 {
                     "name": provider_name,
                     "display_name": cfg.display_name,
                     "enabled": cfg.enabled,
-                    "is_local": cfg.local,
+                    "is_local": self.is_local(provider_name),
                     "is_available": available,
                     "is_cooling_down": cooling,
                     "seconds_until_available": remaining,

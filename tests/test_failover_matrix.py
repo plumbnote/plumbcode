@@ -84,7 +84,7 @@ class TestFiveProviderFreeTierQuotaMatrix:
                 "gemini-free": ProviderConfig(name="gemini-free", display_name="Google Gemini Free", command="opencode"),
                 "zai-free": ProviderConfig(name="zai-free", display_name="Z.ai Free", command="opencode"),
                 "openrouter-free": ProviderConfig(name="openrouter-free", display_name="OpenRouter Free", command="opencode"),
-                "ollama": ProviderConfig(name="ollama", display_name="Ollama", local=True, command="ollama", model="qwen2.5-coder:14b"),
+                "ollama": ProviderConfig(name="ollama", display_name="Ollama", command="ollama", model="qwen2.5-coder:14b"),
             },
         )
         router = ProviderRouter(tmp_path, config=cfg)
@@ -226,7 +226,7 @@ class TestStreamingAndInteractiveResumeReplay:
         assert rc == 0
         out = capsys.readouterr().out
         assert "Handover replay" in out
-        assert "Resumed with provider codex" in out
+        assert "Would continue with provider codex" in out
 
         # Interactive resume with mocked input selecting default provider
         answers = iter([""])
@@ -235,7 +235,7 @@ class TestStreamingAndInteractiveResumeReplay:
         assert rc2 == 0
         out2 = capsys.readouterr().out
         assert "Handover replay" in out2
-        assert "Resumed with provider codex" in out2
+        assert "Would continue with provider codex" in out2
 
     def test_cli_run_stream_emits_progress_lines(self, tmp_path: Path, monkeypatch, capsys):
         class FastAdapter(ProviderAdapter):
@@ -262,7 +262,7 @@ class TestStreamingAndInteractiveResumeReplay:
         capsys.readouterr()
 
         rc = main(["--workspace", str(ws), "--no-color", "run", "--stream"])
-        assert rc == 0
+        assert rc == 1  # exit 0 without verify_command is "unverified"
         out = capsys.readouterr().out
         assert "running" in out
         assert "claude-code" in out
@@ -324,7 +324,7 @@ class TestPR5ReviewerRegressions:
         main(["--workspace", str(ws), "start", "--goal", "Test unknown provider"])
         capsys.readouterr()
         rc = main(["--workspace", str(ws), "resume", "--provider", "does-not-exist"])
-        assert rc == 1
+        assert rc == 2
         assert "Unknown provider" in capsys.readouterr().err
 
     def test_resume_run_does_not_rerun_completed_session(

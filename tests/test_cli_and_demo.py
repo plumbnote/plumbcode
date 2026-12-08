@@ -604,7 +604,7 @@ class TestWizard:
     def test_init_wizard_rejects_conflicting_flags(self, git_workspace: Path):
         assert (
             main(["--workspace", str(git_workspace), "init", "--wizard", "--local-only"])
-            == 1
+            == 2
         )
 
     def test_closed_stdin_cancels_cleanly(
@@ -742,10 +742,10 @@ class TestCLIUX:
         main(base + ["init"])
         main(base + ["start", "--goal", "Run it"])
         capsys.readouterr()
-        assert main(base + ["run", "--json"]) == 0
+        assert main(base + ["run", "--json"]) == 1  # exit 0 alone is "unverified", not completed
         payload = json.loads(capsys.readouterr().out)
         assert calls == ["claude-code"]
-        assert payload["checkpoint"]["status"] == "completed"
+        assert payload["checkpoint"]["status"] == "unverified"
 
     def test_run_never_sends_work_to_cloud_in_local_only(
         self, git_workspace: Path, monkeypatch, capsys
@@ -756,7 +756,7 @@ class TestCLIUX:
         main(base + ["init"])
         main(base + ["start", "--goal", "Private", "--provider", "claude-code"])
         main(base + ["config", "--local-only", "true"])
-        assert main(base + ["run"]) == 0
+        assert main(base + ["run"]) == 1  # unverified
         assert calls == ["ollama"]
 
     def test_run_does_not_execute_paused_session(

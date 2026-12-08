@@ -11,12 +11,17 @@ from plumbcode import __version__
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
+from plumbcode.checkpoint import WorkspaceBusyError
 from plumbcode.engine import SessionEngine
+from plumbcode.git_utils import is_git_repo
 from plumbcode.ledger import LedgerStore
-from plumbcode.models import CommandOutcome, ProjectConfig
+from plumbcode.models import RECORD_STATUSES, CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config
 from plumbcode.runner import resolve_executable
+from plumbcode.trust import describe as describe_trust
+from plumbcode.trust import is_trusted, needs_trust, record_trust, revoke_trust
 from plumbcode.ui import (
+    clean_multiline,
     render_handover_replay,
     render_handover_timeline,
     render_providers_table,
@@ -47,29 +52,75 @@ def _use_color(args: argparse.Namespace) -> bool:
     return supports_color(no_color=getattr(args, "no_color", False))
 
 
+def _unknown_provider(name: str, config: ProjectConfig) -> int:
+    return _fail(f"Unknown provider: {name!r} (known: {', '.join(config.providers)})", 2)
+
+
+def _parse_order(raw: str, config: ProjectConfig) -> list[str] | int:
+    """Validated provider list for --order, or an exit code."""
+    names = [p.strip() for p in raw.split(",") if p.strip()]
+    if not names:
+        return _fail("--order needs at least one provider", 2)
+    for name in names:
+        if name not in config.providers:
+            return _unknown_provider(name, config)
+    return names
+
+
+def _require_trust(args: argparse.Namespace, workspace: Path, config: ProjectConfig) -> int | None:
+    """Refuse to execute repo-supplied commands until the user trusts them (None = go ahead)."""
+    if is_trusted(workspace, config):
+        return None
+    listing = describe_trust(config)
+    if getattr(args, "trust", False):
+        path = record_trust(workspace, config)
+        print(f"Trusted this workspace's commands (recorded in {path}).", file=sys.stderr)
+        return None
+    if sys.stdin.isatty():
+        print(f".plumbcode/config.json in {workspace} will run:\n{listing}")
+        if input("Trust these commands and continue? [y/N] ").strip().lower() in ("y", "yes"):
+            record_trust(workspace, config)
+            return None
+    return _fail(
+        ".plumbcode/config.json asks PlumbCode to run commands you have not trusted yet:\n"
+        f"{listing}\nReview them, then run `plumbcode trust` (or pass --trust).",
+        2,
+    )
+
+
+def _cmd_trust(args: argparse.Namespace) -> int:
+    workspace = _workspace(args.workspace)
+    if args.revoke:
+        print("Trust revoked." if revoke_trust(workspace) else "This workspace was not trusted.")
+        return 0
+    config = load_config(workspace)
+    if not needs_trust(config):
+        print("This config runs only the built-in provider CLIs; nothing to trust.")
+        return 0
+    print(f"Trusting these commands for {workspace}:\n{describe_trust(config)}")
+    print(f"Recorded in {record_trust(workspace, config)}. Any change to them needs `plumbcode trust` again.")
+    return 0
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     if args.wizard:
         if args.order or args.local_only:
-            print("--wizard asks for these settings; drop --order/--local-only.")
-            return 1
+            return _fail("--wizard asks for these settings; drop --order/--local-only.", 2)
         existing = workspace / ".plumbcode" / "config.json"
         if existing.exists() and not args.force:
-            print(f"PlumbCode config already exists at {existing} (use --force to replace).")
-            return 1
+            return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
         return _cmd_wizard(args)
 
     existing = workspace / ".plumbcode" / "config.json"
     if existing.exists() and not args.force:
-        print(f"PlumbCode config already exists at {existing} (use --force to replace).")
-        return 1
+        return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
 
     config = ProjectConfig.default()
     if args.order:
-        names = [p.strip() for p in args.order.split(",") if p.strip()]
-        for name in names:
-            if name not in config.providers:
-                return _fail(f"Unknown provider: {name} (known: {', '.join(config.providers)})")
+        names = _parse_order(args.order, config)
+        if isinstance(names, int):
+            return names
         config.provider_order = names
     if args.local_only:
         config.local_only = True
@@ -116,43 +167,68 @@ def _cmd_config(args: argparse.Namespace) -> int:
             args.disable,
             args.verify is not None,
             args.clear_cooldown,
+            args.timeout,
         ]
     ):
         print(json.dumps(config.to_dict(), indent=2))
         return 0
 
+    # Validate everything before writing anything.
+    for name in (args.enable, args.disable, args.clear_cooldown):
+        if name and name not in config.providers:
+            return _unknown_provider(name, config)
+    cooldown = timeout = None
+    if args.cooldown:
+        provider, seconds = args.cooldown
+        if provider not in config.providers:
+            return _unknown_provider(provider, config)
+        if not seconds.isdigit() or int(seconds) <= 0:
+            return _fail(f"--cooldown SECONDS must be a whole number above 0, got {seconds!r}", 2)
+        cooldown = (provider, int(seconds))
+    if args.timeout:
+        provider, seconds = args.timeout
+        if provider not in config.providers:
+            return _unknown_provider(provider, config)
+        if not seconds.isdigit():
+            return _fail(f"--timeout SECONDS must be a whole number (0 = no limit), got {seconds!r}", 2)
+        timeout = (provider, int(seconds))
+
+    # A user editing a config they already trusted keeps it trusted; a repo's untrusted one does not.
+    was_trusted = is_trusted(workspace, config)
+    if args.verify is not None:
+        # The user typed this verify command; trust it if everything else was already trusted.
+        was_trusted = was_trusted or is_trusted(workspace, _without_verify(config))
     if args.order:
-        config.provider_order = [p.strip() for p in args.order.split(",") if p.strip()]
+        names = _parse_order(args.order, config)
+        if isinstance(names, int):
+            return names
+        config.provider_order = names
     if args.local_only is not None:
         config.local_only = _parse_bool(args.local_only)
     if args.enable:
-        name = args.enable
-        if name in config.providers:
-            config.providers[name].enabled = True
-        else:
-            return _fail(f"Unknown provider: {name} (known: {', '.join(config.providers)})")
+        config.providers[args.enable].enabled = True
     if args.disable:
-        name = args.disable
-        if name in config.providers:
-            config.providers[name].enabled = False
-        else:
-            return _fail(f"Unknown provider: {name} (known: {', '.join(config.providers)})")
-
+        config.providers[args.disable].enabled = False
+    if timeout:
+        config.providers[timeout[0]].timeout_seconds = timeout[1]
+        print(f"Set timeout for {timeout[0]}: {timeout[1]}s" if timeout[1] else f"Removed the timeout for {timeout[0]}")
     if args.verify is not None:
         config.verify_command = args.verify.strip()
     save_config(workspace, config)
+    if was_trusted and needs_trust(config):
+        record_trust(workspace, config)
 
     if args.clear_cooldown:
-        if args.clear_cooldown not in config.providers:
-            return _fail(f"Unknown provider: {args.clear_cooldown} (known: {', '.join(config.providers)})")
         ProviderRouter(workspace, config=config).clear_cooldown(args.clear_cooldown)
         print(f"Cleared cooldown for {args.clear_cooldown}")
-    if args.cooldown:
-        provider, seconds = args.cooldown
-        router = ProviderRouter(workspace, config=config)
-        router.mark_rate_limited(provider, cooldown_seconds=int(seconds))
-        print(f"Set cooldown for {provider}: {seconds}s")
+    if cooldown:
+        ProviderRouter(workspace, config=config).mark_rate_limited(cooldown[0], cooldown_seconds=cooldown[1])
+        print(f"Set cooldown for {cooldown[0]}: {cooldown[1]}s")
     return 0
+
+
+def _without_verify(config: ProjectConfig) -> ProjectConfig:
+    return ProjectConfig.from_dict({**config.to_dict(), "verify_command": ""})
 
 
 def _cmd_providers(args: argparse.Namespace) -> int:
@@ -177,6 +253,17 @@ def _cmd_providers(args: argparse.Namespace) -> int:
 def _cmd_start(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     engine = SessionEngine(workspace)
+    if args.provider:
+        if args.provider not in engine.router.config.providers:
+            return _unknown_provider(args.provider, engine.router.config)
+        if engine._provider_eligible(args.provider) is None:
+            # Never silently swap the provider the user asked for.
+            return _fail(
+                f"Provider {args.provider!r} is not eligible (disabled, cooling down, or blocked by local-only mode). "
+                "Omit --provider to let PlumbCode pick the first eligible one.",
+                2,
+            )
+    _ensure_git_repo(workspace)
     plan = args.plan or []
     checkpoint = engine.start_session(
         goal=args.goal,
@@ -202,8 +289,20 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
         return _fail(exc)
 
     if args.brief:
-        print(store.render_handover_brief(checkpoint))
+        print(clean_multiline(store.render_handover_brief(checkpoint)))
         return 0
+
+    step_ids = {s.id for s in checkpoint.plan}
+    for step_id in (args.step_done, args.step_fail):
+        if step_id and step_id not in step_ids:
+            return _fail(f"Unknown plan step {step_id!r} (steps: {', '.join(sorted(step_ids)) or 'none'})", 2)
+    if args.record_cmd:
+        if args.record_cmd[2] not in RECORD_STATUSES:
+            return _fail(f"--record-cmd STATUS must be one of {', '.join(RECORD_STATUSES)}", 2)
+        try:
+            int(args.record_cmd[1])
+        except ValueError:
+            return _fail(f"--record-cmd EXIT_CODE must be a whole number, got {args.record_cmd[1]!r}", 2)
 
     changed = False
     if args.step_done:
@@ -345,6 +444,9 @@ def _cmd_history(args: argparse.Namespace) -> int:
 def _cmd_handover(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     engine = SessionEngine(workspace)
+    refused = _require_trust(args, workspace, engine.router.config)  # hooks run on handover
+    if refused is not None:
+        return refused
     checkpoint, provider = engine.handover(
         session_id=args.session,
         reason=args.reason,
@@ -412,8 +514,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             return 1
 
     if provider_override and provider_override not in router.config.providers:
-        known = ", ".join(router.config.providers.keys())
-        return _fail(f"Unknown provider: {provider_override!r} (known: {known})")
+        return _unknown_provider(provider_override, router.config)
     if provider_override and engine._provider_eligible(provider_override) is None:
         # Never silently swap the provider the user asked for.
         row = next(r for r in router.list_statuses() if r["name"] == provider_override) if (
@@ -421,7 +522,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         ) else {"reason": "not in provider_order"}
         return _fail(
             f"Provider {provider_override!r} is not eligible ({row['reason'] or 'unavailable'}). "
-            "Omit --provider to let PlumbCode pick the next eligible one."
+            "Omit --provider to let PlumbCode pick the next eligible one.",
+            2,
         )
 
     try:
@@ -429,15 +531,22 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         return _fail(exc)
 
-    if getattr(args, "run", False) and existing_cp.status == "completed":
+    run = getattr(args, "run", False)
+    if run and existing_cp.status == "completed":
         if getattr(args, "replay", False) or getattr(args, "interactive", False):
             print(render_handover_replay(existing_cp, use_color=use_color))
         print(f"Session {existing_cp.session_id} is already completed; nothing was executed.")
         return 0
+    if run:
+        refused = _require_trust(args, workspace, router.config)
+        if refused is not None:
+            return refused
 
+    # Without --run this only shows the brief: the saved session is left untouched.
     checkpoint, provider, brief = engine.resume_session(
         session_id=existing_cp.session_id,
         provider_override=provider_override,
+        persist=run,
     )
 
     if getattr(args, "replay", False) or getattr(args, "interactive", False):
@@ -445,8 +554,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         print("")
 
     if provider:
-        print(f"Resumed with provider {provider.name}")
-        if getattr(args, "run", False):
+        if run:
+            print(f"Resumed with provider {provider.name}")
             on_event = (
                 (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
                 if getattr(args, "stream", False)
@@ -460,7 +569,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             )
             print(render_handover_timeline(final_cp, use_color=use_color))
             return 0 if final_cp.status == "completed" else 1
-        print(brief)
+        print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
+        print(clean_multiline(brief))
     else:
         print(f"Session remains paused: {checkpoint.pause_reason}")
     return 0 if provider else 1
@@ -475,6 +585,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         checkpoint = engine.store.load(args.session)
     except FileNotFoundError as exc:
         return _fail(exc)
+    refused = _require_trust(args, workspace, router.config)
+    if refused is not None:
+        return refused
 
     # run_with_handover trusts the stored provider, so re-check eligibility here:
     # local-only mode, enabled flags, or cooldowns may have changed since.
@@ -571,11 +684,22 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 def _ensure_git_repo(workspace: Path) -> None:
-    if (workspace / ".git").exists():
-        return
+    """`start` only: `git init` a folder that is not inside any repository yet (never a nested one)."""
     git = resolve_executable("git", workspace)
-    if git:
-        subprocess.run([git, "init"], cwd=workspace, capture_output=True, check=False)
+    if not git or is_git_repo(workspace):
+        return
+    subprocess.run([git, "init"], cwd=workspace, capture_output=True, check=False)
+    print(f"Initialized a Git repository in {workspace} so PlumbCode can capture diffs.", file=sys.stderr)
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = -1
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"expected a whole number 0 or more, got {value!r}")
+    return number
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -609,8 +733,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable ANSI color output",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    # The global flags also work after the subcommand (`plumbcode status --workspace X`).
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--workspace", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    common.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-    p_init = sub.add_parser("init", help="Initialize .plumbcode configuration")
+    def add(*a, **k):
+        return sub.add_parser(*a, parents=[common], **k)
+
+    trust_help = "Trust the commands in .plumbcode/config.json (command, extra_args, verify_command, hooks) and run them"
+
+    p_init = add("init", help="Initialize .plumbcode configuration")
     p_init.add_argument("--order", help="Comma-separated provider order")
     p_init.add_argument("--local-only", action="store_true", help="Only ever route to local providers (Ollama)")
     p_init.add_argument("--force", action="store_true", help="Replace an existing config")
@@ -619,7 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--non-interactive", action="store_true", help="Accept wizard defaults without prompting")
     p_init.set_defaults(func=_cmd_init)
 
-    p_wizard = sub.add_parser(
+    p_wizard = add(
         "wizard",
         help="Interactive setup wizard (reads ~/.plumbnote/providers.json or PLUMBNOTE_HOME)",
     )
@@ -627,7 +760,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wizard.add_argument("--non-interactive", action="store_true", help="Accept defaults without prompting")
     p_wizard.set_defaults(func=_cmd_wizard)
 
-    p_config = sub.add_parser("config", help="View or update project configuration")
+    p_config = add("config", help="View or update project configuration")
     p_config.add_argument("--show", action="store_true", help="Print the current config as JSON (default)")
     p_config.add_argument("--order", help="Comma-separated provider order")
     p_config.add_argument("--local-only", metavar="true|false", help="Turn local-only routing on or off")
@@ -636,6 +769,12 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("PROVIDER", "SECONDS"),
         help="Mark provider as cooling down",
+    )
+    p_config.add_argument(
+        "--timeout",
+        nargs=2,
+        metavar=("PROVIDER", "SECONDS"),
+        help="Stop a provider run after SECONDS (0 = no limit; default 7200)",
     )
     p_config.add_argument("--clear-cooldown", metavar="PROVIDER", help="Make a cooling-down provider eligible again")
     p_config.add_argument(
@@ -647,12 +786,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_config.add_argument("--disable", metavar="PROVIDER", help="Disable a provider")
     p_config.set_defaults(func=_cmd_config)
 
-    p_providers = sub.add_parser("providers", help="List provider routing status")
+    p_providers = add("providers", help="List provider routing status")
     p_providers.add_argument("--check", action="store_true", help="Probe CLI/server availability")
     p_providers.add_argument("--json", action="store_true", help="Machine-readable output")
     p_providers.set_defaults(func=_cmd_providers)
 
-    p_start = sub.add_parser("start", help="Start a new PlumbCode session")
+    p_start = add("start", help="Start a new PlumbCode session")
     p_start.add_argument("--goal", required=True, help="What the session should achieve")
     p_start.add_argument("--plan", action="append", default=[], metavar="STEP", help="A plan step (repeatable, in order)")
     p_start.add_argument("--acceptance", action="append", default=[], metavar="CRITERION", help="An acceptance criterion (repeatable)")
@@ -660,7 +799,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--next-action", default="", metavar="TEXT", help="The first thing the provider should do")
     p_start.set_defaults(func=_cmd_start)
 
-    p_cp = sub.add_parser("checkpoint", help="Inspect or update a session checkpoint")
+    p_cp = add("checkpoint", help="Inspect or update a session checkpoint")
     p_cp.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
     p_cp.add_argument("--brief", action="store_true", help="Print the handover brief the next provider would receive")
     p_cp.add_argument("--step-done", metavar="ID", help="Mark a plan step completed (e.g. step-0)")
@@ -675,45 +814,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cp.set_defaults(func=_cmd_checkpoint)
 
-    p_status = sub.add_parser("status", help="Show session status")
+    p_status = add("status", help="Show session status")
     p_status.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
     p_status.add_argument("--json", action="store_true", help="Machine-readable output")
     p_status.set_defaults(func=_cmd_status)
 
-    p_timeline = sub.add_parser("timeline", help="Show visual handover timeline")
+    p_timeline = add("timeline", help="Show visual handover timeline")
     p_timeline.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
     p_timeline.add_argument("--json", action="store_true", help="Machine-readable output")
     p_timeline.set_defaults(func=_cmd_timeline)
 
-    p_history = sub.add_parser("history", help="List all sessions in this workspace, newest first")
+    p_history = add("history", help="List all sessions in this workspace, newest first")
     p_history.add_argument("--json", action="store_true", help="Machine-readable output")
     p_history.set_defaults(func=_cmd_history)
 
-    p_handover = sub.add_parser("handover", help="Hand session to the next provider")
+    p_handover = add("handover", help="Hand session to the next provider")
     p_handover.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
     p_handover.add_argument("--reason", default="usage limit reached", help="Why the session is being handed over")
     p_handover.add_argument("--cooldown", type=int, metavar="SECONDS", help="Cooldown for the current provider (default: its configured cooldown)")
     p_handover.add_argument("--no-limit", action="store_true", help="Hand over without putting the current provider on cooldown")
+    p_handover.add_argument("--trust", action="store_true", help=trust_help)
     p_handover.set_defaults(func=_cmd_handover)
 
-    p_resume = sub.add_parser("resume", help="Resume a paused session with optional handover replay")
+    p_resume = add("resume", help="Resume a paused session with optional handover replay")
     p_resume.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
     p_resume.add_argument("--provider", metavar="NAME", help="Resume with this provider (must be enabled and not cooling down)")
     p_resume.add_argument("--replay", action="store_true", help="Display full handover replay before resuming")
     p_resume.add_argument("--interactive", action="store_true", help="Interactively pick session and provider with replay")
     p_resume.add_argument("--run", action="store_true", help="Immediately execute the resumed session")
     p_resume.add_argument("--stream", action="store_true", help="Stream live progress lines while running")
-    p_resume.add_argument("--max-handovers", type=int, default=4, metavar="N", help="Pause after N automatic handovers (default: 4)")
+    p_resume.add_argument("--trust", action="store_true", help=trust_help)
+    p_resume.add_argument("--max-handovers", type=_non_negative_int, default=4, metavar="N", help="Pause after N automatic handovers (default: 4)")
     p_resume.set_defaults(func=_cmd_resume)
 
-    p_run = sub.add_parser("run", help="Run active session with automatic provider handover")
+    p_run = add("run", help="Run active session with automatic provider handover")
     p_run.add_argument("--session", metavar="ID", help="Session ID (default: latest)")
-    p_run.add_argument("--max-handovers", type=int, default=4, metavar="N", help="Pause after N automatic handovers (default: 4)")
+    p_run.add_argument("--trust", action="store_true", help=trust_help)
+    p_run.add_argument("--max-handovers", type=_non_negative_int, default=4, metavar="N", help="Pause after N automatic handovers (default: 4)")
     p_run.add_argument("--stream", action="store_true", help="Stream live progress lines during execution")
     p_run.add_argument("--json", action="store_true", help="Machine-readable output")
     p_run.set_defaults(func=_cmd_run)
 
-    p_demo = sub.add_parser(
+    p_demo = add(
         "demo",
         help="Run the end-to-end handover demo (SIMULATED providers, real repo and tests, no accounts)",
     )
@@ -723,7 +865,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_demo.add_argument("--json", action="store_true", help="Machine-readable output")
     p_demo.set_defaults(func=_cmd_demo)
 
-    p_doctor = sub.add_parser(
+    p_doctor = add(
         "doctor",
         help="Verify Git workspace, ~/.plumbnote/providers.json, keyring credentials, and provider/quota health",
     )
@@ -732,7 +874,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--json", action="store_true", help="Machine-readable output")
     p_doctor.set_defaults(func=_cmd_doctor)
 
-    p_report = sub.add_parser(
+    p_trust = add(
+        "trust",
+        help="Review and trust the commands this workspace's .plumbcode/config.json runs",
+    )
+    p_trust.add_argument("--revoke", action="store_true", help="Forget the trust given to this workspace")
+    p_trust.set_defaults(func=_cmd_trust)
+
+    p_report = add(
         "report",
         help="Export local session usage and handover ledger (text, JSON, or Markdown)",
     )
@@ -756,15 +905,12 @@ def main(argv: list[str] | None = None) -> int:
     _tolerate_unencodable_output()
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace = _workspace(args.workspace)
-    if args.command in ("init", "wizard", "start", "checkpoint", "handover", "resume", "config", "run"):
-        _ensure_git_repo(workspace)
     try:
         return int(args.func(args))
     except KeyboardInterrupt:
         print("\nInterrupted. Checkpoints are written atomically; continue with `plumbcode resume`.", file=sys.stderr)
         return 130
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, WorkspaceBusyError) as exc:
         return _fail(exc)
     except ValueError as exc:
         # Corrupt .plumbcode JSON: the message names the file and how to recover.

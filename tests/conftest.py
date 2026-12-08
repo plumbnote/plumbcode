@@ -53,6 +53,8 @@ def _block_real_provider_clis(monkeypatch, tmp_path_factory, request):
             if d and (os.path.normcase(os.path.realpath(d)).startswith(allowed_root) or not _has_provider_program(d))
         ),
     )
+    # Trust records and PlumbCenter files go to a per-test home, never the user's ~/.plumbnote.
+    monkeypatch.setenv("PLUMBNOTE_HOME", str(tmp_path_factory.mktemp("plumbnote-home")))
     # The real OS keyring is never read: `import keyring` fails inside tests.
     monkeypatch.setitem(sys.modules, "keyring", None)
     # Ollama probes go to a closed loopback port unless a test sets its own host.

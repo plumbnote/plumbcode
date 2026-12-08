@@ -130,7 +130,7 @@ class SimulatedCliAdapter(ProviderAdapter):
         super().__init__(config)
         self.name = config.name
         self.display_name = config.display_name
-        self.is_local = config.local
+        self.is_local = config.name.endswith("ollama")
         self.role = role
 
     def check_available(self) -> tuple[bool, str]:
@@ -157,7 +157,6 @@ def _demo_config(local_only: bool) -> tuple[ProjectConfig, dict[str, ProviderAda
         name: ProviderConfig(
             name=name,
             display_name=name,
-            local=name.endswith("ollama"),
         )
         for name in roles
     }

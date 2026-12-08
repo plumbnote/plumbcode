@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import math
 import re
 from dataclasses import dataclass
@@ -21,6 +22,13 @@ _RETRY_AFTER_RE = re.compile(r"retry[-_\s]?after[:\s=]+(\d+)\s*(?:s|sec|secs|sec
 _WAIT_RE = re.compile(
     r"(?:try\s+again|wait|resets?|cooldown)\s+(?:in\s+)?"
     r"((?:\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)",
+    re.IGNORECASE,
+)
+# "usage limit reached|1750000000": an epoch reset time after a pipe.
+_EPOCH_RE = re.compile(r"\|(\d{10})\b")
+# "resets 3pm", "resets at 15:30", "try again at 9:05 am" (local time, next occurrence).
+_CLOCK_RE = re.compile(
+    r"(?:resets?|try\s+again|available)\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b(?!\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)",
     re.IGNORECASE,
 )
 _UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([hms])", re.IGNORECASE)
@@ -64,10 +72,31 @@ _PROVIDER_PATTERNS: dict[str, list[tuple[re.Pattern[str], str]]] = {
 }
 
 
-def parse_retry_after(text: str) -> int | None:
+def _seconds_until_clock(match: re.Match[str], now: datetime.datetime) -> int | None:
+    hour, minute, meridiem = int(match.group(1)), int(match.group(2) or 0), (match.group(3) or "").lower()
+    if not meridiem and match.group(2) is None:
+        return None  # a bare number ("resets 15") is too ambiguous
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target <= now:
+        target += datetime.timedelta(days=1)
+    return math.ceil((target - now).total_seconds())
+
+
+def parse_retry_after(text: str, now: datetime.datetime | None = None) -> int | None:
     """Extract a retry-after duration in seconds from provider output, if present."""
     if not text:
         return None
+    match = _EPOCH_RE.search(text)
+    if match:
+        remaining = int(match.group(1)) - int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        if 0 < remaining <= MAX_COOLDOWN_SECONDS:
+            return remaining
     match = _RETRY_AFTER_RE.search(text)
     if match and int(match.group(1)) > 0:
         return min(int(match.group(1)), MAX_COOLDOWN_SECONDS)
@@ -79,6 +108,9 @@ def parse_retry_after(text: str) -> int | None:
         )
         if total > 0:
             return math.ceil(min(total, MAX_COOLDOWN_SECONDS))
+    match = _CLOCK_RE.search(text)
+    if match:
+        return _seconds_until_clock(match, now or datetime.datetime.now())
     return None
 
 
@@ -127,6 +159,7 @@ def detect_quota_signal(
     text = output or ""
     retry_after = parse_retry_after(text)
 
+    # Only reachable on Windows: POSIX exit statuses are 0-255 (429 would wrap to 173).
     if exit_code == 429:
         return QuotaSignal(
             detected=True,

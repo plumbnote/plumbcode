@@ -184,7 +184,7 @@ class TestPlumbCenterSchemaAndKeyringSync:
                 "opencode": FailoverAdapter("opencode", "completed", "OpenCode completed via Groq/Gemini"),
             },
         )
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "opencode"
         assert len(final_cp.handover_history) == 2
 

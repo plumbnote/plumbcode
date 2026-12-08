@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from plumbcode.checkpoint import CheckpointStore
+from plumbcode.checkpoint import CheckpointStore, redact_secrets, workspace_lock
+from plumbcode.git_utils import head_commit
 from plumbcode.hooks import run_hooks, split_command
 from plumbcode.ledger import LedgerEntry, LedgerStore
 from plumbcode.models import Checkpoint, CommandOutcome, HandoverEvent, ProviderConfig, ProviderResult
@@ -35,25 +36,10 @@ class SessionEngine:
         self.ledger = ledger or LedgerStore(self.workspace_dir)
 
     def _provider_eligible(self, name: str, now: datetime | None = None) -> ProviderConfig | None:
-        cfg = self.router.config.providers.get(name)
-        if cfg is None or not cfg.enabled:
-            return None
-        if self.router.config.local_only and not cfg.local:
-            return None
-        cooling, _ = self.router.is_cooling_down(name, now=now)
-        if cooling:
-            return None
-        return cfg
+        return self.router.eligible(name, now=now)
 
     def _select_eligible(self, exclude: set[str] | None = None) -> ProviderConfig | None:
-        exclude = exclude or set()
-        for name in self.router.config.provider_order:
-            if name in exclude:
-                continue
-            cfg = self._provider_eligible(name)
-            if cfg is not None:
-                return cfg
-        return None
+        return self.router.select_next(exclude=exclude)
 
     def start_session(
         self,
@@ -89,6 +75,7 @@ class SessionEngine:
             active_provider=provider.name,
             next_action=next_action,
         )
+        checkpoint.base_commit = head_commit(self.workspace_dir)
         self.store.refresh_workspace(checkpoint)
         self.store.save(checkpoint)
         self.ledger.append(
@@ -144,6 +131,7 @@ class SessionEngine:
         reason: str = "usage limit reached",
         cooldown_seconds: int | None = None,
         mark_limited: bool = True,
+        unavailable: set[str] | None = None,
     ) -> tuple[Checkpoint, ProviderConfig | None]:
         checkpoint = self.store.load(session_id)
         self.store.refresh_workspace(checkpoint)
@@ -162,7 +150,8 @@ class SessionEngine:
                 cooldown_seconds=applied_cooldown,
             )
 
-        exclude: set[str] = set()
+        # Providers the run loop already found missing are never picked again.
+        exclude: set[str] = set(unavailable or ())
         if mark_limited and from_provider:
             exclude.add(from_provider)
 
@@ -241,8 +230,19 @@ class SessionEngine:
         self,
         session_id: str | None = None,
         provider_override: str | None = None,
+        persist: bool = True,
     ) -> tuple[Checkpoint, ProviderConfig | None, str]:
+        """Pick the provider to continue with. With persist=False nothing is written: the
+        checkpoint is returned as saved, plus the provider a `--run` would use."""
         checkpoint = self.store.load(session_id)
+        if not persist:
+            if provider_override:
+                selected = self._provider_eligible(provider_override)
+            else:
+                selected = (
+                    self._provider_eligible(checkpoint.active_provider) if checkpoint.active_provider else None
+                ) or self._select_eligible()
+            return checkpoint, selected, self.store.render_handover_brief(checkpoint)
         self.store.refresh_workspace(checkpoint)
 
         selected: ProviderConfig | None = None
@@ -294,6 +294,8 @@ class SessionEngine:
             res = run_subprocess(argv, cwd=self.workspace_dir, timeout_seconds=VERIFY_TIMEOUT_SECONDS)
         except ValueError as exc:
             res = SubprocessOutcome(command=[raw], exit_code=2, stderr=f"Invalid verify_command: {exc}")
+        # Redact before slicing: a cut through a key would lose the prefix the patterns need.
+        res.stdout, res.stderr = redact_secrets(res.stdout), redact_secrets(res.stderr)
         passed = res.exit_code == 0
         status = "interrupted" if (res.timed_out or res.interrupted) else ("passed" if passed else "failed")
         lines = [ln.strip() for ln in (res.stdout.splitlines() + res.stderr.splitlines()) if ln.strip()]
@@ -324,6 +326,18 @@ class SessionEngine:
         max_runs: int = 20,
         on_event: Callable[[dict], None] | None = None,
     ) -> tuple[Checkpoint, list[dict]]:
+        """Run providers until the session completes, pauses or fails (one run per workspace at a time)."""
+        with workspace_lock(self.workspace_dir):
+            return self._run_with_handover(checkpoint, adapters, max_handovers, max_runs, on_event)
+
+    def _run_with_handover(
+        self,
+        checkpoint: Checkpoint,
+        adapters: dict[str, object],
+        max_handovers: int,
+        max_runs: int,
+        on_event: Callable[[dict], None] | None,
+    ) -> tuple[Checkpoint, list[dict]]:
         event_log: list[dict] = []
         handovers_done = 0
         runs_done = 0
@@ -336,7 +350,7 @@ class SessionEngine:
                 on_event(entry)
 
         while True:
-            if checkpoint.status in ("completed", "failed", "paused"):
+            if checkpoint.status in ("completed", "unverified", "failed", "paused"):
                 break
 
             provider_name = checkpoint.active_provider
@@ -493,13 +507,25 @@ class SessionEngine:
                     self.store.save(checkpoint)
                     _emit({"provider": provider_name, "status": "failed", "summary": checkpoint.pause_reason})
                     break
-                # Annotate this run's own outcome, never an older one left by a previous provider.
-                if verified is None and result.command_outcomes:
-                    result.command_outcomes[-1].summary += (
-                        " (exit code only; set verify_command to have PlumbCode confirm it)"
+                if verified is None:
+                    # Exit code 0 proves nothing about the work: record it as unverified and leave
+                    # the plan steps as the provider (or a person) marked them.
+                    if result.command_outcomes:
+                        # Annotate this run's own outcome, never an older one left by a previous provider.
+                        result.command_outcomes[-1].summary += (
+                            " (exit code only; set verify_command to have PlumbCode confirm it)"
+                        )
+                    checkpoint.verified = False
+                    checkpoint.status = "unverified"
+                    checkpoint.pause_reason = (
+                        f"{provider_name} exited 0 but nothing confirmed the work; review the diff, or set "
+                        "`plumbcode config --verify \"<test command>\"`"
                     )
-                checkpoint.verified = verified is True
+                    self.store.save(checkpoint)
+                    break
+                checkpoint.verified = True
                 checkpoint.status = "completed"
+                checkpoint.pause_reason = None
                 for step in checkpoint.plan:
                     if step.status != "completed":
                         step.status = "completed"
@@ -539,6 +565,7 @@ class SessionEngine:
                     reason=result.summary or "usage limit reached",
                     cooldown_seconds=result.cooldown_seconds,
                     mark_limited=True,
+                    unavailable=unavailable_providers,
                 )
                 _emit(
                     {
