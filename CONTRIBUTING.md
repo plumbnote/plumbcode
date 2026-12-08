@@ -8,7 +8,7 @@ Thank you for contributing to PlumbCode!
 git clone https://github.com/plumbnote/plumbcode.git
 cd plumbcode
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\\Scripts\\activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 pytest -v
 ```

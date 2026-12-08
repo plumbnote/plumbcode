@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import urllib.error
 import urllib.request
@@ -78,7 +79,7 @@ def _probe_http_endpoint(url: str, timeout: float = 2.0) -> tuple[bool, str]:
         return False, f"unreachable ({exc.__class__.__name__})"
 
 
-def _cli_version(adapter: Any, workspace: Path) -> str:
+def _cli_version(adapter: Any) -> str:
     """Return " (version text)" from `<cli> --version`, or "" when it cannot be read.
 
     Only the adapter's built-in command name is probed: `command` in a project config is
@@ -87,7 +88,12 @@ def _cli_version(adapter: Any, workspace: Path) -> str:
     command = getattr(adapter, "command_name", "")
     if not command or command != adapter.default_command or adapter.name == "ollama":
         return ""
-    outcome = run_subprocess([command, "--version"], cwd=workspace, timeout_seconds=15)
+    return _probe_version(command)
+
+
+@functools.lru_cache(maxsize=None)
+def _probe_version(command: str) -> str:
+    outcome = run_subprocess([command, "--version"], cwd=Path.cwd(), timeout_seconds=15)
     lines = [ln.strip() for ln in (outcome.stdout.splitlines() + outcome.stderr.splitlines()) if ln.strip()]
     if outcome.exit_code != 0 or not lines:
         return ""
@@ -285,7 +291,7 @@ def run_doctor(
         elif row["is_available"]:
             any_ready = True
             checks.append(
-                DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter, workspace)}{level}")
+                DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}")
             )
         else:
             checks.append(

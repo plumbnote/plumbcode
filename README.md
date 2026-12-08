@@ -294,7 +294,7 @@ install.sh, install.ps1   one-line installers
 
 ## Known limits
 
-- No adapter has been exercised against a live, paid provider session (see the verification column above).
+- No handover between two real provider CLIs has been verified live (see the verification column above).
 - Limit detection is pattern matching on CLI output. An unrecognised message ends the run as an ordinary error; nothing is handed over by guesswork.
 - Secret redaction is best effort (known key formats, `token=`/`secret:`/`password=` assignments, PEM blocks, URL passwords; `.env` and key files are left out of diffs). Review `.plumbcode/` before sharing it.
 - The next provider gets a brief, not the previous provider's conversation.
