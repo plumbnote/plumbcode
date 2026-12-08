@@ -152,6 +152,24 @@ def test_repo_config_commands_do_not_run_until_trusted(tmp_path: Path, capsys, m
     assert marker.exists()
 
 
+def test_trust_prompt_treats_end_of_input_as_no(tmp_path: Path, capsys, monkeypatch):
+    ws = _repo(tmp_path / "repo")
+    marker = tmp_path / "executed"
+    _hostile_config(ws, marker)
+    _all_fake_adapters(monkeypatch)
+    main(_base(ws) + ["start", "--goal", "g"])
+    capsys.readouterr()
+
+    def eof(prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", eof)
+    assert main(_base(ws) + ["run"]) == 2  # refused, not a traceback
+    assert "plumbcode trust" in capsys.readouterr().err
+    assert not marker.exists()
+
+
 def test_trust_is_pinned_to_the_exact_commands(tmp_path: Path, capsys):
     from plumbcode.trust import is_trusted, record_trust
 

@@ -78,7 +78,12 @@ def _require_trust(args: argparse.Namespace, workspace: Path, config: ProjectCon
         return None
     if sys.stdin.isatty():
         print(f".plumbcode/config.json in {workspace} will run:\n{listing}")
-        if input("Trust these commands and continue? [y/N] ").strip().lower() in ("y", "yes"):
+        try:
+            answer = input("Trust these commands and continue? [y/N] ")
+        except EOFError:  # Ctrl+D / Ctrl+Z, or a terminal stdin with nothing to read: that is a no
+            answer = ""
+            print()
+        if answer.strip().lower() in ("y", "yes"):
             record_trust(workspace, config)
             return None
     return _fail(
