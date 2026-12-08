@@ -56,6 +56,7 @@ def test_planted_program_is_not_reported_as_an_installed_provider(hostile_repo: 
     assert adapter.check_available()[0] is False
 
 
+@pytest.mark.allow_version_probe
 def test_doctor_does_not_execute_a_provider_cli_planted_in_the_repo(hostile_repo: Path):
     markers = [_plant(hostile_repo, name) for name in ("claude", "codex", "kimi", "opencode")]
     doctor._probe_version.cache_clear()

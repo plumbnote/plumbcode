@@ -54,3 +54,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["allow_version_probe: keep the real doctor --version probe (PATH is still filtered)"]
