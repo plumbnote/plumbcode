@@ -171,16 +171,20 @@ def has_plumbcenter_secret(
 ) -> bool:
     """Check whether a PlumbCenter credential exists without ever returning the secret.
 
-    Checks, in order:
-    1. OS keyring (service ``"plumbnote"``, account ``"provider.<id>"``)
-    2. Windows DPAPI blob (``<PLUMBNOTE_HOME>/secrets/provider.<id>.dpapi``)
+    Checks, in order, under the contract name ``<id>`` first and PlumbCenter's legacy
+    ``provider.<id>`` name second (keys saved before PlumbCenter's migration):
+    1. OS keyring (service ``"plumbnote"``, account ``"<id>"`` / ``"provider.<id>"``)
+    2. Windows DPAPI blob (``<PLUMBNOTE_HOME>/secrets/<id>.dpapi`` / ``provider.<id>.dpapi``)
     3. Standard vendor environment variable (e.g. ``OPENAI_API_KEY``)
+
+    The keyring lookup has to fetch the value to see whether it is empty; it is discarded
+    at once and never stored, logged or returned.
     """
     key = _normalize_vendor_key(vendor_id)
     if not key:
         return False
 
-    account = f"provider.{key}"
+    accounts = (key, f"provider.{key}")
     kr = keyring_module
     if kr is None:
         try:
@@ -189,19 +193,21 @@ def has_plumbcenter_secret(
             kr = None
 
     if kr is not None:
-        try:
-            val = kr.get_password(KEYRING_SERVICE_NAME, account)
-            if isinstance(val, str) and bool(val.strip()):
-                return True
-        except Exception:
-            pass
+        for account in accounts:
+            try:
+                val = kr.get_password(KEYRING_SERVICE_NAME, account)
+                if isinstance(val, str) and bool(val.strip()):
+                    return True
+            except Exception:
+                pass
 
-    dpapi_path = plumbnote_home(home) / "secrets" / f"{account}.dpapi"
-    try:
-        if dpapi_path.is_file() and dpapi_path.stat().st_size > 0:
-            return True
-    except OSError:
-        pass
+    for account in accounts:
+        dpapi_path = plumbnote_home(home) / "secrets" / f"{account}.dpapi"
+        try:
+            if dpapi_path.is_file() and dpapi_path.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
 
     env_var = _VENDOR_KEY_ENV.get(key)
     if env_var and os.environ.get(env_var, "").strip():
