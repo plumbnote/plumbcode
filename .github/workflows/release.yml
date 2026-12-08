@@ -43,6 +43,7 @@ jobs:
         run: |
           python -m build
           twine check dist/*
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
 
       - name: Isolated wheel install smoke test
         run: |
@@ -79,6 +80,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Release notes are this version's CHANGELOG.md section, not generated ones.
+          awk -v v="${GITHUB_REF_NAME#v}" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME}" >&2; exit 1; }
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "PlumbCode ${GITHUB_REF_NAME}" \
-            --generate-notes
+            --notes-file notes.md

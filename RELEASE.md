@@ -40,4 +40,4 @@ Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
   git tag -a vX.Y.Z -m "PlumbCode vX.Y.Z"
   git push origin vX.Y.Z
   ```
-- [ ] Publish the GitHub Release using the matching notes from `CHANGELOG.md`.
+- [ ] Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` first: the release workflow uses that section as the release notes and fails if it is missing. It also attaches `SHA256SUMS`.
