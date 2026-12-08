@@ -39,6 +39,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Fixed
 
+- PlumbCenter keys are found under the contract names: keyring account `<id>` and DPAPI file `secrets/<id>.bin`, with the older `provider.<id>` and `.dpapi` names still read.
 - Session ids are validated, so `--session ../../x` can no longer write outside `.plumbcode/`.
 - On Windows, arguments with cmd.exe metacharacters are refused for `.cmd`/`.bat` provider shims instead of being re-parsed by cmd.exe.
 - Config and state files with wrong types are rejected with the file name instead of crashing later.

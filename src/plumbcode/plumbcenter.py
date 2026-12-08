@@ -2,8 +2,9 @@
 
 PlumbCenter stores configuration at ``~/.plumbnote/providers.json`` (overridable via
 ``PLUMBNOTE_HOME``) and stores API keys in the OS keyring (service ``"plumbnote"``,
-account ``"provider.<id>"``) or per-user Windows DPAPI blobs under
-``<PLUMBNOTE_HOME>/secrets/provider.<id>.dpapi``.
+account ``"<id>"``) or per-user Windows DPAPI blobs under
+``<PLUMBNOTE_HOME>/secrets/<id>.bin``. Older names (``provider.<id>``, ``.dpapi``)
+are still read.
 
 This module copies only allow-listed non-secret metadata fields and exposes
 boolean-only secret presence checks, so raw credentials are never returned,
@@ -174,7 +175,8 @@ def has_plumbcenter_secret(
     Checks, in order, under the contract name ``<id>`` first and PlumbCenter's legacy
     ``provider.<id>`` name second (keys saved before PlumbCenter's migration):
     1. OS keyring (service ``"plumbnote"``, account ``"<id>"`` / ``"provider.<id>"``)
-    2. Windows DPAPI blob (``<PLUMBNOTE_HOME>/secrets/<id>.dpapi`` / ``provider.<id>.dpapi``)
+    2. Windows DPAPI blob: ``<PLUMBNOTE_HOME>/secrets/<id>.bin`` (the contract name), then the
+       legacy ``<id>.dpapi``, ``provider.<id>.bin`` and ``provider.<id>.dpapi``
     3. Standard vendor environment variable (e.g. ``OPENAI_API_KEY``)
 
     The keyring lookup has to fetch the value to see whether it is empty; it is discarded
@@ -201,8 +203,8 @@ def has_plumbcenter_secret(
             except Exception:
                 pass
 
-    for account in accounts:
-        dpapi_path = plumbnote_home(home) / "secrets" / f"{account}.dpapi"
+    for name in (f"{a}{ext}" for a in accounts for ext in (".bin", ".dpapi")):
+        dpapi_path = plumbnote_home(home) / "secrets" / name
         try:
             if dpapi_path.is_file() and dpapi_path.stat().st_size > 0:
                 return True

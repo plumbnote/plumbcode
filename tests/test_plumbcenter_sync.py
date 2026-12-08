@@ -277,9 +277,14 @@ def test_secret_lookup_reads_contract_name_first_and_legacy_name_second(tmp_path
     empty = _FakeKeyring({})
     secrets_dir = tmp_path / "secrets"
     secrets_dir.mkdir()
-    (secrets_dir / "anthropic.dpapi").write_bytes(b"blob")
-    assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is True
-    (secrets_dir / "anthropic.dpapi").unlink()
+    # Contract name first (secrets/<id>.bin), then every legacy name.
+    for name in ("anthropic.bin", "anthropic.dpapi", "provider.anthropic.bin"):
+        (secrets_dir / name).write_bytes(b"blob")
+        assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is True, name
+        (secrets_dir / name).unlink()
+    (secrets_dir / "anthropic.bin").write_bytes(b"")  # empty file is not a key
+    assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is False
+    (secrets_dir / "anthropic.bin").unlink()
     (secrets_dir / "provider.anthropic.dpapi").write_bytes(b"blob")
     assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is True
     (secrets_dir / "provider.anthropic.dpapi").unlink()
