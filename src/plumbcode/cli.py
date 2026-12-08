@@ -86,6 +86,8 @@ def _require_trust(args: argparse.Namespace, workspace: Path, config: ProjectCon
         if answer.strip().lower() in ("y", "yes"):
             record_trust(workspace, config)
             return None
+        # The list is already on screen; do not print it a second time.
+        return _fail("Not trusted, so nothing was run. Approve them later with `plumbcode trust`.", 2)
     return _fail(
         ".plumbcode/config.json asks PlumbCode to run commands you have not trusted yet:\n"
         f"{listing}\nReview them, then run `plumbcode trust` (or pass --trust).",

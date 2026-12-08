@@ -166,7 +166,9 @@ def test_trust_prompt_treats_end_of_input_as_no(tmp_path: Path, capsys, monkeypa
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", eof)
     assert main(_base(ws) + ["run"]) == 2  # refused, not a traceback
-    assert "plumbcode trust" in capsys.readouterr().err
+    out, err = capsys.readouterr()
+    assert "plumbcode trust" in err
+    assert (out + err).count("verify_command:") == 1  # the list is shown once, before the question
     assert not marker.exists()
 
 
