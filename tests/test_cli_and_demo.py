@@ -282,6 +282,13 @@ class TestDemoEndToEnd:
         assert "not empty" in capsys.readouterr().err
         assert sorted(p.name for p in tmp_path.iterdir()) == ["precious.txt"]
 
+    def test_demo_keep_says_where_the_repo_is(self, tmp_path: Path, capsys):
+        demo_dir = tmp_path / "kept"
+        assert main(["demo", "--keep", "--dir", str(demo_dir)]) == 0
+        out = capsys.readouterr().out
+        assert f"Kept at: {demo_dir.resolve()}" in out
+        assert "plumbcode demo --keep" not in out
+
     def test_run_demo_local_only_uses_ollama(self):
         summary = run_demo(local_only=True, as_json=True)
         assert summary["initial_provider"] == "simulated-ollama"
