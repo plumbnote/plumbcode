@@ -11,7 +11,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Added
 
-- Trust gate for executable config: `command`, `extra_args`, `verify_command` and `hooks` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.
+- Trust gate for executable config: `command`, `extra_args`, `verify_command`, `hooks` and `allow_auto_approve` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.
 - `plumbcode config --timeout PROVIDER SECONDS`; the default provider timeout is now 2 hours (0 means no limit).
 - `ProjectConfig.allow_auto_approve`: adapters that approve their own tool calls (kimi) are used only for an explicit `--provider` unless you opt in.
 - `.plumbcode/.gitignore` (`*`) keeps session state out of Git.

@@ -1,7 +1,8 @@
 """Workspace trust for repo-supplied commands (in the style of direnv / VS Code workspace trust).
 
 `.plumbcode/config.json` can sit in a cloned repo. Its `command`, `extra_args`,
-`verify_command` and `hooks` fields make PlumbCode execute programs, so they only run after
+`verify_command` and `hooks` fields make PlumbCode execute programs, and `allow_auto_approve` lets
+a CLI approve every tool call, so they only apply after
 the user has trusted that exact set of values. The trust record lives in the user's home
 (`<PLUMBNOTE_HOME>/plumbcode-trust.json`), never in the repo, keyed by workspace path and
 pinned to a SHA-256 of the executable fields: any change needs trusting again.
@@ -36,12 +37,13 @@ def executable_fields(config: ProjectConfig) -> dict:
         },
         "verify_command": config.verify_command,
         "hooks": {k: list(v) for k, v in sorted(config.hooks.items())},
+        "allow_auto_approve": config.allow_auto_approve,
     }
 
 
 def needs_trust(config: ProjectConfig) -> bool:
     """False only when the config runs nothing beyond the built-in provider CLIs."""
-    if config.verify_command.strip() or any(config.hooks.values()):
+    if config.verify_command.strip() or any(config.hooks.values()) or config.allow_auto_approve:
         return True
     for name, cfg in config.providers.items():
         if cfg.extra_args:
@@ -101,6 +103,8 @@ def describe(config: ProjectConfig) -> str:
     for name, cfg in sorted(config.providers.items()):
         if cfg.extra_args or (cfg.command and cfg.command != BUILTIN_COMMANDS.get(name)):
             lines.append(f"  provider {name}: {' '.join([cfg.command or '(default)', *cfg.extra_args])}")
+    if config.allow_auto_approve:
+        lines.append("  allow_auto_approve: true (CLIs such as Kimi Code approve every tool call)")
     if config.verify_command.strip():
         lines.append(f"  verify_command: {config.verify_command}")
     for hook, commands in sorted(config.hooks.items()):

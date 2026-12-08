@@ -169,6 +169,20 @@ def test_trust_is_pinned_to_the_exact_commands(tmp_path: Path, capsys):
     assert not (ws / ".plumbcode").exists() or not list((ws / ".plumbcode").glob("*trust*"))
 
 
+def test_allow_auto_approve_from_repo_config_needs_trust(tmp_path: Path):
+    from plumbcode.trust import is_trusted, record_trust
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    config = ProjectConfig.default()
+    config.allow_auto_approve = True
+    assert not is_trusted(ws, config)
+    record_trust(ws, config)
+    assert is_trusted(ws, config)
+    config.allow_auto_approve = False
+    assert is_trusted(ws, config)  # nothing left to trust
+
+
 def test_user_set_verify_command_stays_trusted(tmp_path: Path, capsys):
     ws = tmp_path / "ws"
     ws.mkdir()
