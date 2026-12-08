@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import subprocess
 import time
@@ -22,6 +21,35 @@ class SubprocessOutcome:
     duration_seconds: float = 0.0
 
 
+def resolve_executable(name: str, cwd: Path | str | None = None) -> str | None:
+    """Find a program on PATH only, never in the working directory or the workspace.
+
+    A checkout can contain a planted `claude.bat` or `git.exe`. `shutil.which` (Python 3.11
+    on Windows) and CreateProcess both look in the current directory before PATH, so bare
+    names are resolved here instead and anything located in `cwd` or the process's current
+    directory is skipped. A name given with an explicit path is the caller's own choice.
+    """
+    if not name:
+        return None
+    if os.path.dirname(name):
+        return name
+    forbidden = {os.path.normcase(os.path.realpath(d)) for d in (os.getcwd(), cwd) if d}
+    if os.name == "nt":
+        pathext = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+        has_ext = any(name.lower().endswith(e.lower()) for e in pathext)
+        candidates = [name] if has_ext else [name + e for e in pathext]
+    else:
+        candidates = [name]
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory or os.path.normcase(os.path.realpath(directory)) in forbidden:
+            continue
+        for candidate in candidates:
+            full = os.path.join(directory, candidate)
+            if os.path.isfile(full) and (os.name == "nt" or os.access(full, os.X_OK)):
+                return full
+    return None
+
+
 def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
     """Terminate a subprocess and all of its descendants cleanly."""
     if proc.poll() is not None:
@@ -29,7 +57,10 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
     try:
         if os.name == "nt":
             subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                [
+                    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
+                    "/PID", str(proc.pid), "/T", "/F",
+                ],
                 capture_output=True,
                 check=False,
             )
@@ -139,11 +170,16 @@ def run_subprocess(
     if env:
         merged_env.update(env)
 
-    resolved_command = list(command)
-    if resolved_command:
-        which_path = shutil.which(resolved_command[0])
-        if which_path:
-            resolved_command[0] = which_path
+    resolved = resolve_executable(command[0], cwd) if command else None
+    if resolved is None:
+        # Never fall back to a bare name: the OS would search the working directory.
+        return SubprocessOutcome(
+            command=list(command),
+            exit_code=127,
+            stderr=f"Command not found on PATH: {command[0] if command else ''}",
+            duration_seconds=round(time.monotonic() - start, 3),
+        )
+    resolved_command = [resolved, *command[1:]]
 
     popen_kwargs: dict = {
         "cwd": str(cwd),

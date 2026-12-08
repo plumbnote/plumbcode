@@ -24,6 +24,8 @@ _WAIT_RE = re.compile(
     re.IGNORECASE,
 )
 _UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([hms])", re.IGNORECASE)
+# No provider window is longer than a week; a larger number is a parse artefact or hostile output.
+MAX_COOLDOWN_SECONDS = 7 * 24 * 3600
 _UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1}
 
 _GENERIC_QUOTA_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -68,7 +70,7 @@ def parse_retry_after(text: str) -> int | None:
         return None
     match = _RETRY_AFTER_RE.search(text)
     if match and int(match.group(1)) > 0:
-        return int(match.group(1))
+        return min(int(match.group(1)), MAX_COOLDOWN_SECONDS)
     match = _WAIT_RE.search(text)
     if match:
         total = sum(
@@ -76,7 +78,7 @@ def parse_retry_after(text: str) -> int | None:
             for value, unit in _UNIT_RE.findall(match.group(1))
         )
         if total > 0:
-            return math.ceil(total)
+            return math.ceil(min(total, MAX_COOLDOWN_SECONDS))
     return None
 
 

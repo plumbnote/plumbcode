@@ -15,6 +15,7 @@ from plumbcode.engine import SessionEngine
 from plumbcode.ledger import LedgerStore
 from plumbcode.models import CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config
+from plumbcode.runner import resolve_executable
 from plumbcode.ui import (
     render_handover_replay,
     render_handover_timeline,
@@ -252,6 +253,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     payload = {
         "session_id": checkpoint.session_id,
         "status": checkpoint.status,
+        "verified": checkpoint.verified,
         "active_provider": checkpoint.active_provider,
         "pause_reason": checkpoint.pause_reason,
         "goal": checkpoint.goal,
@@ -299,6 +301,7 @@ def _cmd_history(args: argparse.Namespace) -> int:
                     {
                         "session_id": cp.session_id,
                         "status": cp.status,
+                        "verified": cp.verified,
                         "active_provider": cp.active_provider,
                         "handovers": len(cp.handover_history),
                         "plan_completed": sum(1 for s in cp.plan if s.status == "completed"),
@@ -318,7 +321,7 @@ def _cmd_history(args: argparse.Namespace) -> int:
     rows = [
         [
             cp.session_id,
-            cp.status.upper(),
+            cp.display_status.upper(),
             cp.active_provider or "-",
             str(len(cp.handover_history)),
             f"{sum(1 for s in cp.plan if s.status == 'completed')}/{len(cp.plan)}",
@@ -570,7 +573,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
 def _ensure_git_repo(workspace: Path) -> None:
     if (workspace / ".git").exists():
         return
-    subprocess.run(["git", "init"], cwd=workspace, capture_output=True, check=False)
+    git = resolve_executable("git", workspace)
+    if git:
+        subprocess.run([git, "init"], cwd=workspace, capture_output=True, check=False)
 
 
 def build_parser() -> argparse.ArgumentParser:

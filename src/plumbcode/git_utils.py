@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from .models import WorkspaceSnapshot
+from .runner import resolve_executable
 
 _SECRET_FILE_EXCLUDES = [
     f":(exclude,glob)**/{pattern}"
@@ -31,11 +32,16 @@ def capture_workspace_snapshot(
     if not git_dir.exists():
         return snapshot
 
+    # PATH only: a `git.exe` planted in the checkout must never run.
+    git = resolve_executable("git", workspace_dir)
+    if git is None:
+        return snapshot
+
     def run_git(args: list[str], strip_leading: bool = True) -> str:
         """Run git command and return stdout."""
         try:
             result = subprocess.run(
-                ["git"] + args,
+                [git] + args,
                 cwd=workspace_dir,
                 capture_output=True,
                 # Git emits UTF-8; the Windows locale codec would crash on non-ASCII diffs.

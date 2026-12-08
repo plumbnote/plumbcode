@@ -21,6 +21,7 @@
 
 - `plumbcode run` and `plumbcode resume --run` execute provider commands (`command` and `extra_args`) and `verify_command`; `plumbcode handover` executes configured `hooks` (`pre_handover`, `post_handover`). All come from `.plumbcode/config.json`, run without a shell, and run with your privileges.
 - `plumbcode doctor`, `status`, `history`, `timeline` and `report` never execute anything taken from that file. `doctor` only runs `--version` on the built-in CLI names (`claude`, `codex`, `kimi`, `opencode`) found on your `PATH`.
+- Programs are looked up on `PATH` only. A file in the checkout or the current directory (`claude.bat`, `git.exe`) is never run for a bare command name, including for `git`; a `command` written with an explicit path is used as given.
 - `plumbcode demo --dir PATH` refuses a directory that is not empty.
 - Always inspect `.plumbcode/config.json` before running `plumbcode run`, `plumbcode handover`, or `plumbcode resume --run` inside an untrusted Git checkout.
 

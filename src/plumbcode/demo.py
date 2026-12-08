@@ -18,6 +18,7 @@ from pathlib import Path
 from plumbcode.engine import SessionEngine
 from plumbcode.models import Checkpoint, ProjectConfig, ProviderConfig, ProviderResult
 from plumbcode.providers import ProviderAdapter, ProviderRouter, save_config
+from plumbcode.runner import resolve_executable
 from plumbcode.ui import render_handover_timeline, supports_color
 
 CSV_READER_SOURCE = '''"""Minimal CSV parser used by the handover demo."""
@@ -90,9 +91,12 @@ def _init_demo_repo(demo_dir: Path) -> None:
     # The demo runs `git add .` and commits: only ever do that in a directory it created.
     if any(demo_dir.iterdir()):
         raise ValueError(f"demo directory is not empty: {demo_dir} (pass a new or empty --dir)")
-    subprocess.run(["git", "init"], cwd=demo_dir, capture_output=True, check=True)
+    git = resolve_executable("git", demo_dir)
+    if git is None:
+        raise ValueError("git was not found on PATH")
+    subprocess.run([git, "init"], cwd=demo_dir, capture_output=True, check=True)
     subprocess.run(
-        ["git", "checkout", "-b", "fix/csv-eof"],
+        [git, "checkout", "-b", "fix/csv-eof"],
         cwd=demo_dir,
         capture_output=True,
         check=True,
@@ -103,11 +107,11 @@ def _init_demo_repo(demo_dir: Path) -> None:
     (demo_dir / "tests" / "test_csv.py").write_text(INITIAL_TEST_CSV, encoding="utf-8")
     # Keep PlumbCode's own state out of the workspace diff the next provider receives.
     (demo_dir / ".gitignore").write_text(".plumbcode/\n__pycache__/\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=demo_dir, capture_output=True, check=True)
+    subprocess.run([git, "add", "."], cwd=demo_dir, capture_output=True, check=True)
     # Throwaway repo: don't depend on (or change) the user's git identity or signing setup.
     subprocess.run(
         [
-            "git", "-c", "user.name=PlumbCode Demo", "-c", "user.email=demo@plumbcode.invalid",
+            git, "-c", "user.name=PlumbCode Demo", "-c", "user.email=demo@plumbcode.invalid",
             "-c", "commit.gpgsign=false",
             "commit", "-m", "Add CSV parser with passing newline-terminated tests",
         ],

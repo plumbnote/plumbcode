@@ -45,6 +45,7 @@ _BADGE_TONES = {
     "READY": _GREEN,
     "ACTIVE": _GREEN,
     "COMPLETED": _GREEN,
+    "COMPLETED (UNVERIFIED)": _YELLOW,
     "PASSED": _GREEN,
     "COOLDOWN": _YELLOW,
     "PAUSED": _YELLOW,
@@ -241,7 +242,7 @@ def render_status_panel(checkpoint: Checkpoint, use_color: bool = False) -> str:
     lines = [
         heading("Session"),
         f"  ID:        {_clean(checkpoint.session_id)}",
-        f"  Status:    {_badge(checkpoint.status, use_color)}",
+        f"  Status:    {_badge(checkpoint.display_status, use_color)}",
         f"  Provider:  {_clean(checkpoint.active_provider or '(none)')}",
         f"  Handovers: {len(checkpoint.handover_history)}",
     ]
@@ -349,7 +350,7 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
         lines.extend(rendered)
 
     lines.append(
-        f"  └─ Current: {_badge(checkpoint.status, use_color)} "
+        f"  └─ Current: {_badge(checkpoint.display_status, use_color)} "
         f"@ {_clean(checkpoint.active_provider or '(none)')}"
     )
     if checkpoint.pause_reason:
@@ -393,7 +394,7 @@ def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> s
         heading("Handover replay"),
         f"Session:  {_clean(checkpoint.session_id)}",
         f"Goal:     {_clean(checkpoint.goal, 120)}",
-        f"Status:   {_badge(checkpoint.status, use_color)}",
+        f"Status:   {_badge(checkpoint.display_status, use_color)}",
         f"Provider: {_clean(checkpoint.active_provider or '(none)')}",
         "",
         render_handover_timeline(checkpoint, use_color=use_color),

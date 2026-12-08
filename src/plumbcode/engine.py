@@ -493,10 +493,12 @@ class SessionEngine:
                     self.store.save(checkpoint)
                     _emit({"provider": provider_name, "status": "failed", "summary": checkpoint.pause_reason})
                     break
-                if verified is None and checkpoint.command_outcomes:
-                    checkpoint.command_outcomes[-1].summary += (
+                # Annotate this run's own outcome, never an older one left by a previous provider.
+                if verified is None and result.command_outcomes:
+                    result.command_outcomes[-1].summary += (
                         " (exit code only; set verify_command to have PlumbCode confirm it)"
                     )
+                checkpoint.verified = verified is True
                 checkpoint.status = "completed"
                 for step in checkpoint.plan:
                     if step.status != "completed":

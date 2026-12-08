@@ -266,14 +266,12 @@ def test_quota_handover_records_real_failing_then_passing_evidence(tmp_path: Pat
 
 
 def test_unverified_completion_is_labelled(tmp_path: Path):
-    done = _Scripted("a", [ProviderResult(provider="a", status="completed", summary="done")])
+    outcome = __import__("plumbcode.models", fromlist=["CommandOutcome"]).CommandOutcome("x", 0, "passed", "ran")
+    done = _Scripted("a", [ProviderResult(provider="a", status="completed", summary="done", command_outcomes=[outcome])])
     engine, _ = _engine(tmp_path, {"a": done})
     cp = engine.start_session(goal="g", plan_steps=["s"])
-    engine.store.record_command(
-        cp, __import__("plumbcode.models", fromlist=["CommandOutcome"]).CommandOutcome("x", 0, "passed", "ran")
-    )
     final, _ = engine.run_with_handover(cp, engine.router.get_adapters())
-    assert final.status == "completed"
+    assert final.status == "completed" and final.verified is False
     assert "exit code only" in final.command_outcomes[-1].summary
 
 

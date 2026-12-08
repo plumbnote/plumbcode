@@ -3,13 +3,12 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import List, Set, Tuple
 
-from .checkpoint import CheckpointStore, redact_secrets
+from .checkpoint import CheckpointStore, atomic_write_text, redact_secrets
 from .models import (
     Checkpoint,
     CommandOutcome,
@@ -18,8 +17,8 @@ from .models import (
     ProviderResult,
     ProviderState,
 )
-from .quota import classify_failure, detect_quota_signal
-from .runner import SubprocessOutcome, run_subprocess
+from .quota import MAX_COOLDOWN_SECONDS, classify_failure, detect_quota_signal
+from .runner import SubprocessOutcome, resolve_executable, run_subprocess
 
 # ── Config / State file paths ────────────────────────────────────────────────
 
@@ -58,10 +57,7 @@ def save_config(workspace_dir: Path, config: ProjectConfig) -> Path:
     """Atomically save project config to <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = config_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(config.to_dict(), f, indent=2)
-    os.replace(tmp_path, config_path)
+    atomic_write_text(config_path, json.dumps(config.to_dict(), indent=2))
     return config_path
 
 
@@ -81,10 +77,7 @@ def save_provider_state(workspace_dir: Path, states: dict[str, ProviderState]) -
     state_path = _state_file(workspace_dir)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     data = {name: state.to_dict() for name, state in states.items()}
-    tmp_path = state_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_path, state_path)
+    atomic_write_text(state_path, json.dumps(data, indent=2))
     return state_path
 
 
@@ -146,8 +139,7 @@ class ProviderAdapter:
         cmd = self.command_name
         if not cmd:
             return False, f"No command configured for {self.display_name}"
-        resolved = shutil.which(cmd)
-        if resolved:
+        if resolve_executable(cmd):
             return True, ""
         return False, f"CLI '{cmd}' not found on PATH"
 
@@ -442,6 +434,7 @@ class ProviderRouter:
         states = self.load_states()
         if cooldown_seconds <= 0:
             cooldown_seconds = 900
+        cooldown_seconds = min(cooldown_seconds, MAX_COOLDOWN_SECONDS)
         cooldown_until = (now + datetime.timedelta(seconds=cooldown_seconds)).isoformat()
         state = ProviderState(
             name=provider_name,
