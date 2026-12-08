@@ -15,6 +15,7 @@ from .models import (
     PlanStep,
     WorkspaceSnapshot,
 )
+from .ui import _short_command
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"),
@@ -434,13 +435,14 @@ class CheckpointStore:
                 flag = ""
                 if outcome.status in ("interrupted", "unknown"):
                     flag = " ⚠️ verify before retrying"
-                lines.append(f"- `{outcome.command}` → {outcome.status}{flag}")
+                # Same short form as the timeline: no absolute interpreter path (user name) in the brief.
+                lines.append(f"- `{_short_command(outcome.command)}` → {outcome.status}{flag}")
                 if outcome.summary:
                     lines.append(f"  Summary: {outcome.summary}")
-                if outcome.stdout_tail:
-                    lines.append(f"  stdout: {outcome.stdout_tail}")
-                if outcome.stderr_tail:
-                    lines.append(f"  stderr: {outcome.stderr_tail}")
+                for label, tail in (("stdout", outcome.stdout_tail), ("stderr", outcome.stderr_tail)):
+                    if tail.strip():
+                        lines.append(f"  {label}:")
+                        lines.extend(f"    {ln}" for ln in tail.strip("\n").splitlines())
         else:
             lines.append("(none)")
         lines.append("")

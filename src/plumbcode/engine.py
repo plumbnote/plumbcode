@@ -16,6 +16,14 @@ from plumbcode.runner import SubprocessOutcome, run_subprocess
 VERIFY_TIMEOUT_SECONDS = 600
 
 
+def _tail(text: str, limit: int = 500) -> str:
+    """The last ``limit`` characters, starting at a line boundary when the cut lands mid-line."""
+    if len(text) <= limit:
+        return text
+    cut = text[-limit:]
+    return cut.split("\n", 1)[1] if "\n" in cut else cut
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -311,8 +319,8 @@ class SessionEngine:
                 exit_code=res.exit_code,
                 status=status,
                 summary=f"[verify] {summary}"[:240],
-                stdout_tail=res.stdout[-500:],
-                stderr_tail=res.stderr[-500:],
+                stdout_tail=_tail(res.stdout),
+                stderr_tail=_tail(res.stderr),
                 timestamp=_utc_now(),
             ),
         )
