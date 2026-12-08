@@ -465,3 +465,28 @@ class TestReviewerBlockerRegressions:
         assert elapsed < 5.0
         time.sleep(3.0)
         assert not sentinel.exists(), "Grandchild process survived timeout and wrote to workspace"
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object behaviour")
+    def test_timeout_kills_orphaned_grandchild_on_windows(self, tmp_path: Path):
+        """Issue #2: a grandchild whose parent already exited is invisible to `taskkill /T`."""
+        import time
+
+        sentinel = tmp_path / "orphan_wrote.txt"
+        orphan_code = (
+            "import time, pathlib; time.sleep(3); "
+            f"pathlib.Path({str(sentinel)!r}).write_text('survived', encoding='utf-8')"
+        )
+        middle_code = (
+            "import subprocess, sys; "
+            f"subprocess.Popen([sys.executable, '-c', {orphan_code!r}], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
+        )
+        parent_code = (
+            "import subprocess, sys, time; "
+            f"subprocess.run([sys.executable, '-c', {middle_code!r}]); "
+            "time.sleep(30)"
+        )
+        outcome = run_subprocess([sys.executable, "-c", parent_code], cwd=tmp_path, timeout_seconds=1)
+        assert outcome.timed_out is True
+        time.sleep(4.0)
+        assert not sentinel.exists(), "Orphaned grandchild survived the timeout"

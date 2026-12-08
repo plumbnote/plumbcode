@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - unreleased
+
+Prepared on the `improve/mvp-maturation` branch; not tagged or published.
+
+### Added
+
+- `verify_command` (`plumbcode config --verify "pytest -q"`): PlumbCode runs your tests itself when a provider hits a limit, so real test output travels with the handover, and again when a provider reports completion. A failing check pauses the session instead of marking it completed.
+- Failure classification: usage and rate limits start a handover; authentication and network failures stop the session with an actionable reason and no cooldown. Tested against a table of sample CLI outputs.
+- `plumbcode history` lists every session in the workspace.
+- `plumbcode config --clear-cooldown PROVIDER`.
+- `doctor` shows each provider CLI's version, the adapter's verification level ("verified against CLI help only on 2026-12-08" for all five; none is "verified live"), and corrupt or half-written checkpoints.
+- The handover brief now includes the uncommitted diff and tells the next provider how to record progress and not to discard uncommitted changes.
+
+### Changed
+
+- `plumbcode demo` runs its two simulated providers as real subprocesses through the same adapter pipeline as a provider CLI. They are named `simulated-*` everywhere, the second one refuses to act without the handed-over evidence, and the pass/fail evidence comes from PlumbCode's own test runs.
+- Project status is stated as beta; the PyPI classifier is `4 - Beta`.
+- Errors go to stderr with a next step. Exit codes: 0, 1 (not completed or not found), 2 (bad input or corrupt state), 130 (Ctrl+C).
+- Links, installers and package metadata point at `github.com/plumbnote/plumbcode`.
+
+### Fixed
+
+- Security: a program planted in the checkout (`claude.bat`, `git.exe`) could be executed by `doctor`, `run`, hooks and `verify_command` on Windows. Bare command names, `git` included, are now resolved on `PATH` only.
+- Two PlumbCode processes saving in one repo no longer crash with `PermissionError` (unique temp files, short retry).
+- Redaction now covers Stripe `sk_live_`/`sk_test_`, `hf_`, `glpat-`, `npm_` tokens, `Authorization: Basic`, values starting with `$` that are not `$VAR`, dotted values, and short values of exact secret names (`PASSWORD=hunter2`).
+- A huge `retry-after` no longer raises `OverflowError`; cooldowns are capped at 7 days.
+- A completion nothing verified is shown as `COMPLETED (UNVERIFIED)` (`verified` in `status --json`), and the "exit code only" note is attached to that run's own outcome.
+
+- Windows: grandchild processes whose parent had already exited survived a timeout or Ctrl+C. Provider CLIs now run in a Job Object (#2).
+- Progress an agent recorded with `plumbcode checkpoint` during a run was overwritten when the run ended.
+- A provider that kept returning `progress` could loop forever; provider runs per `run` are now capped.
+- `resume --provider NAME` silently used another provider when NAME was disabled or cooling down (#6).
+- Redaction missed `token=...`, `secret: ...`, `--api-key VALUE`, AWS keys, PEM blocks, Slack tokens, JWTs and URL passwords, and mangled ordinary code such as `api_key = os.environ.get(...)` (#6). `.env` and key files are now kept out of diffs.
+- `plumbcode demo --dir PATH` ran `git add .` and committed in an existing directory; it now refuses a non-empty one.
+- The demo's buggy fixture parser failed its own baseline tests.
+- Corrupt `.plumbcode` JSON produced a traceback; the error now names the file and how to recover.
+- `OLLAMA_HOST=0.0.0.0` (a bind address) made the availability probe fail.
+- Model output that merely mentioned "rate limit" in a failing run could be taken for a usage limit; only the end of the output is scanned now.
+- "You've hit your session limit", "weekly limit reached", `rate_limit_error` and "try again in 3 hours 12 minutes" are now recognised.
+
 ### Fixed
 
 - `plumbcode demo` now runs on a plain install: its throwaway test suite uses stdlib `unittest` instead of pytest (which the installers do not install), and its initial commit no longer needs a configured git identity.
@@ -76,7 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reproducible CSV parser handover demo with simulated quota limit and real `pytest` execution.
 - Initial README, assets, and unit tests for checkpoints, routing, and CLI/demo flows.
 
-[Unreleased]: https://github.com/stepan4002/plumbcode/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/stepan4002/plumbcode/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/stepan4002/plumbcode/compare/2d75a71...v1.0.0
-[0.1.0]: https://github.com/stepan4002/plumbcode/commit/2d75a71
+[Unreleased]: https://github.com/plumbnote/plumbcode/compare/v1.1.0...HEAD
+[1.2.0]: https://github.com/plumbnote/plumbcode/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/plumbnote/plumbcode/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/plumbnote/plumbcode/compare/2d75a71...v1.0.0
+[0.1.0]: https://github.com/plumbnote/plumbcode/commit/2d75a71

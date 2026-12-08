@@ -4,6 +4,12 @@ import subprocess
 from pathlib import Path
 
 from .models import WorkspaceSnapshot
+from .runner import resolve_executable
+
+_SECRET_FILE_EXCLUDES = [
+    f":(exclude,glob)**/{pattern}"
+    for pattern in (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "credentials*.json")
+]
 
 
 def capture_workspace_snapshot(
@@ -26,11 +32,16 @@ def capture_workspace_snapshot(
     if not git_dir.exists():
         return snapshot
 
+    # PATH only: a `git.exe` planted in the checkout must never run.
+    git = resolve_executable("git", workspace_dir)
+    if git is None:
+        return snapshot
+
     def run_git(args: list[str], strip_leading: bool = True) -> str:
         """Run git command and return stdout."""
         try:
             result = subprocess.run(
-                ["git"] + args,
+                [git] + args,
                 cwd=workspace_dir,
                 capture_output=True,
                 # Git emits UTF-8; the Windows locale codec would crash on non-ASCII diffs.
@@ -60,7 +71,8 @@ def capture_workspace_snapshot(
     snapshot.diff_stat = run_git(["diff", "--stat"])
 
     # Get truncated diff
-    full_diff = run_git(["diff"])
+    # Secret-bearing files are listed by name above but their contents never enter a checkpoint.
+    full_diff = run_git(["diff", "--", ".", *_SECRET_FILE_EXCLUDES])
     if len(full_diff) > max_diff_chars:
         snapshot.diff_excerpt = full_diff[:max_diff_chars] + "\n... (truncated)"
     else:

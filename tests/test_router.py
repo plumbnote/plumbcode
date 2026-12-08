@@ -64,20 +64,20 @@ class TestLoadSaveConfig:
 
 class TestProviderAdapters:
     def test_claude_code_available(self, monkeypatch):
-        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/claude" if cmd == "claude" else None)
+        monkeypatch.setattr("plumbcode.providers.resolve_executable", lambda cmd, cwd=None: "/usr/bin/claude" if cmd == "claude" else None)
         adapter = ClaudeCodeAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
         assert reason == ""
 
     def test_codex_available(self, monkeypatch):
-        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/codex" if cmd == "codex" else None)
+        monkeypatch.setattr("plumbcode.providers.resolve_executable", lambda cmd, cwd=None: "/usr/bin/codex" if cmd == "codex" else None)
         adapter = CodexAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
 
     def test_kimi_code_available(self, monkeypatch):
-        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/kimi" if cmd == "kimi" else None)
+        monkeypatch.setattr("plumbcode.providers.resolve_executable", lambda cmd, cwd=None: "/usr/bin/kimi" if cmd == "kimi" else None)
         adapter = KimiCodeAdapter()
         ok, reason = adapter.check_available()
         assert ok is True
@@ -258,7 +258,7 @@ class TestListStatuses:
         assert statuses[0]["name"] == "claude-code"
 
     def test_list_statuses_with_availability(self, monkeypatch):
-        monkeypatch.setattr("shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("plumbcode.providers.resolve_executable", lambda cmd, cwd=None: f"/usr/bin/{cmd}")
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = Path(tmpdir)
             router = ProviderRouter(workspace)

@@ -5,8 +5,10 @@ Thank you for contributing to PlumbCode!
 ## Development Setup
 
 ```bash
-git clone https://github.com/stepan4002/plumbcode.git
+git clone https://github.com/plumbnote/plumbcode.git
 cd plumbcode
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 pytest -v
 ```
@@ -31,6 +33,8 @@ PlumbCode intentionally has **zero third-party runtime dependencies** (Python 3.
 ## Adding or Updating a Provider Adapter
 
 - Subclass `ProviderAdapter` in `src/plumbcode/providers.py`.
+- Check the command line against the CLI's real `--help` and set `verification` to what you actually did: `verified live on <date>`, `verified against CLI help only on <date>`, or `simulated`. Never claim more.
+- Add realistic limit, auth and network outputs for the provider to `FAILURE_SAMPLES` in `tests/test_mvp_hardening.py`.
 - Register quota/rate-limit patterns in `src/plumbcode/quota.py` (never match `exit_code == 0` runs as quota limits).
 - Keep CLI arguments single-line and deliver multiline handover briefs via UTF-8 `stdin` + `.plumbcode/handover_brief.md` for Windows `.cmd` shim compatibility.
 - If the adapter cannot edit workspace files (e.g. text-only inference CLIs), set `can_edit_files = False` so exit 0 pauses for manual review rather than falsely completing plan steps.

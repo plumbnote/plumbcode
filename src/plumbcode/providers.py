@@ -3,13 +3,12 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import List, Set, Tuple
 
-from .checkpoint import CheckpointStore, redact_secrets
+from .checkpoint import CheckpointStore, atomic_write_text, redact_secrets
 from .models import (
     Checkpoint,
     CommandOutcome,
@@ -18,8 +17,8 @@ from .models import (
     ProviderResult,
     ProviderState,
 )
-from .quota import detect_quota_signal
-from .runner import SubprocessOutcome, run_subprocess
+from .quota import MAX_COOLDOWN_SECONDS, classify_failure, detect_quota_signal
+from .runner import SubprocessOutcome, resolve_executable, run_subprocess
 
 # ── Config / State file paths ────────────────────────────────────────────────
 
@@ -35,13 +34,22 @@ def _state_file(workspace_dir: Path) -> Path:
     return Path(workspace_dir) / ".plumbcode" / STATE_PATH
 
 
+def read_json(path: Path, recover: str) -> object:
+    """Load a JSON state file; on corruption raise a ValueError naming the file and the way out."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc}). {recover}") from exc
+
+
 def load_config(workspace_dir: Path) -> ProjectConfig:
     """Load project config from <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
     if config_path.exists():
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return ProjectConfig.from_dict(data)
+        return ProjectConfig.from_dict(
+            read_json(config_path, "Fix it, or delete it and run `plumbcode init`.")
+        )
     return ProjectConfig.default()
 
 
@@ -49,10 +57,7 @@ def save_config(workspace_dir: Path, config: ProjectConfig) -> Path:
     """Atomically save project config to <workspace_dir>/.plumbcode/config.json."""
     config_path = _config_file(workspace_dir)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = config_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(config.to_dict(), f, indent=2)
-    os.replace(tmp_path, config_path)
+    atomic_write_text(config_path, json.dumps(config.to_dict(), indent=2))
     return config_path
 
 
@@ -60,8 +65,9 @@ def load_provider_state(workspace_dir: Path) -> dict[str, ProviderState]:
     """Load provider state from <workspace_dir>/.plumbcode/provider_state.json."""
     state_path = _state_file(workspace_dir)
     if state_path.exists():
-        with open(state_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = read_json(state_path, "Delete it to reset provider cooldowns.")
+        if not isinstance(data, dict):
+            return {}
         return {name: ProviderState.from_dict(state) for name, state in data.items()}
     return {}
 
@@ -71,10 +77,7 @@ def save_provider_state(workspace_dir: Path, states: dict[str, ProviderState]) -
     state_path = _state_file(workspace_dir)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     data = {name: state.to_dict() for name, state in states.items()}
-    tmp_path = state_path.with_suffix(".json.tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_path, state_path)
+    atomic_write_text(state_path, json.dumps(data, indent=2))
     return state_path
 
 
@@ -92,6 +95,10 @@ class ProviderAdapter:
     is_local: bool = False
     can_edit_files: bool = True
     default_command: str = ""
+    # How far this adapter's command line has been checked against the real CLI. One of
+    # "verified live on <date>", "verified against CLI help only on <date>", "simulated".
+    # Nothing here is "verified live": that needs a paid prompt, which the project does not run.
+    verification: str = "verified against CLI help only on 2026-12-08"
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self.config = config
@@ -115,7 +122,10 @@ class ProviderAdapter:
         return (
             "Continue the coding task in this Git workspace using the PlumbCode "
             "handover checkpoint below. Verify workspace state and any interrupted "
-            "commands before retrying.\n\n"
+            "commands before retrying. Never discard uncommitted changes "
+            "(no `git reset --hard`, `git clean`, `git checkout --`, `git stash drop`).\n"
+            "Record progress as you go so it survives the next limit: "
+            '`plumbcode checkpoint --step-done <step-id> --decision "<text>" --next-action "<text>"`.\n\n'
             f"{brief}"
         )
 
@@ -129,8 +139,7 @@ class ProviderAdapter:
         cmd = self.command_name
         if not cmd:
             return False, f"No command configured for {self.display_name}"
-        resolved = shutil.which(cmd)
-        if resolved:
+        if resolve_executable(cmd):
             return True, ""
         return False, f"CLI '{cmd}' not found on PATH"
 
@@ -142,7 +151,6 @@ class ProviderAdapter:
     def _outcome_to_result(self, outcome: SubprocessOutcome) -> ProviderResult:
         safe_stdout = redact_secrets(outcome.stdout or "")
         safe_stderr = redact_secrets(outcome.stderr or "")
-        combined = f"{safe_stdout}\n{safe_stderr}".strip()
         cmd_str = redact_secrets(" ".join(outcome.command))
         if outcome.interrupted or outcome.timed_out:
             reason = "Provider execution timed out" if outcome.timed_out else "Provider execution interrupted"
@@ -199,7 +207,10 @@ class ProviderAdapter:
                 command_outcomes=[cmd_outcome],
             )
 
-        signal = detect_quota_signal(self.name, combined, exit_code=outcome.exit_code)
+        # Limit messages arrive at the end of the output; scanning only the tails keeps
+        # earlier model text that merely mentions "rate limit" from triggering a handover.
+        tail = f"{safe_stdout[-2000:]}\n{safe_stderr[-2000:]}"
+        signal = detect_quota_signal(self.name, tail, exit_code=outcome.exit_code)
         if signal.detected:
             cmd_outcome = CommandOutcome(
                 command=cmd_str,
@@ -219,6 +230,15 @@ class ProviderAdapter:
             )
 
         err_summary = (safe_stderr.strip() or safe_stdout.strip() or f"exit code {outcome.exit_code}")[:240]
+        # Auth and network failures are not usage limits: no cooldown, no handover, an actionable reason.
+        kind = classify_failure(self.name, tail, outcome.exit_code)
+        if kind == "auth":
+            err_summary = (
+                f"Authentication failure (log in with the {self.display_name} CLI, "
+                f"then `plumbcode resume --run`): {err_summary}"
+            )
+        elif kind == "network":
+            err_summary = f"Network problem (check connectivity, then `plumbcode resume --run`): {err_summary}"
         cmd_outcome = CommandOutcome(
             command=cmd_str,
             exit_code=outcome.exit_code,
@@ -320,7 +340,8 @@ class OllamaAdapter(ProviderAdapter):
         host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
         if not host.startswith(("http://", "https://")):
             host = f"http://{host}"
-        return host.rstrip("/")
+        # OLLAMA_HOST=0.0.0.0 is a server bind address; clients must dial loopback.
+        return host.rstrip("/").replace("//0.0.0.0", "//127.0.0.1", 1)
 
     def check_available(self) -> Tuple[bool, str]:
         url = f"{self._server_url()}/api/tags"
@@ -413,6 +434,7 @@ class ProviderRouter:
         states = self.load_states()
         if cooldown_seconds <= 0:
             cooldown_seconds = 900
+        cooldown_seconds = min(cooldown_seconds, MAX_COOLDOWN_SECONDS)
         cooldown_until = (now + datetime.timedelta(seconds=cooldown_seconds)).isoformat()
         state = ProviderState(
             name=provider_name,

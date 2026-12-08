@@ -60,6 +60,15 @@ class Checkpoint:
     handover_history: list[HandoverEvent] = field(default_factory=list)
     created_at: str = ""
     updated_at: str = ""
+    # True only when PlumbCode's own verify_command passed at completion.
+    verified: bool = False
+
+    @property
+    def display_status(self) -> str:
+        """Status as shown to people: a completion nothing confirmed is never a plain "completed"."""
+        if self.status == "completed" and not self.verified:
+            return "completed (unverified)"
+        return self.status
 
 
 @dataclass
@@ -90,6 +99,8 @@ class ProjectConfig:
     local_only: bool = False
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     hooks: dict[str, list[str]] = field(default_factory=dict)
+    # Optional test command PlumbCode runs itself to capture evidence at a limit and to confirm completion.
+    verify_command: str = ""
 
     @classmethod
     def default(cls) -> ProjectConfig:
@@ -223,6 +234,7 @@ Checkpoint.from_dict = classmethod(lambda cls, data: cls(
     handover_history=[HandoverEvent.from_dict(item) for item in data.get("handover_history", [])],
     created_at=data.get("created_at", ""),
     updated_at=data.get("updated_at", ""),
+    verified=bool(data.get("verified", False)),
 ))
 
 def _provider_config_to_dict(self) -> dict:
@@ -287,6 +299,7 @@ def _project_config_from_dict(cls, data: Any) -> ProjectConfig:
         local_only=bool(data.get("local_only", False)),
         providers=providers,
         hooks=hooks,
+        verify_command=str(data.get("verify_command") or ""),
     )
 
 

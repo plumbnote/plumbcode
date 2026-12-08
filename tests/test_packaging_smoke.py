@@ -47,7 +47,7 @@ class TestPackagingAndInstallSmoke:
     def test_pyproject_metadata_matches_runtime_version(self):
         meta = _load_pyproject_metadata(REPO_ROOT / "pyproject.toml")
         assert meta["name"] == "plumbcode"
-        assert meta["version"] == __version__ == "1.1.0"
+        assert meta["version"] == __version__ == "1.2.0"
         assert meta["script"] == "plumbcode.cli:main"
         assert meta["has_dependencies"] == "no"
 
@@ -66,7 +66,7 @@ class TestPackagingAndInstallSmoke:
             check=False,
         )
         assert ver.returncode == 0
-        assert ver.stdout.strip() == "plumbcode 1.1.0"
+        assert ver.stdout.strip() == "plumbcode 1.2.0"
 
         demo = subprocess.run(
             [sys.executable, "-m", "plumbcode", "demo", "--json"],
@@ -134,7 +134,7 @@ class TestPackagingAndInstallSmoke:
             check=False,
         )
         assert ver.returncode == 0
-        assert ver.stdout.strip() == "plumbcode 1.1.0"
+        assert ver.stdout.strip() == "plumbcode 1.2.0"
 
     def test_release_files_exist_and_are_privacy_scrubbed(self):
         required_docs = [

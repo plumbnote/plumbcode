@@ -237,16 +237,56 @@ class TestDemoEndToEnd:
     def test_run_demo_completes_with_handover(self):
         summary = run_demo(as_json=True)
         assert summary["status"] == "completed"
-        assert summary["initial_provider"] == "claude-code"
-        assert summary["final_provider"] == "codex"
+        assert summary["simulated_providers"] is True
+        assert summary["initial_provider"] == "simulated-claude-code"
+        assert summary["final_provider"] == "simulated-codex"
         assert summary["handovers"] == 1
+        # Evidence is PlumbCode's own test runs: failing before the handover, passing after.
+        assert summary["tests_failed_before_handover"] is True
         assert summary["tests_passed"] is True
+        cp = summary["checkpoint"]
+        assert [s["status"] for s in cp["plan"]] == ["completed"] * 3
+        assert cp["handover_history"][0]["cooldown_seconds"] == 900
+        assert "simulated-claude-code" in json.dumps(summary["event_log"])
+
+    def test_demo_fixture_suite_passes_before_the_regression_test_is_added(self, tmp_path: Path):
+        from plumbcode.demo import _init_demo_repo
+
+        _init_demo_repo(tmp_path / "repo")
+        done = subprocess.run(
+            [sys.executable, "-m", "unittest", "-q", "tests/test_csv.py"],
+            cwd=tmp_path / "repo",
+            capture_output=True,
+        )
+        assert done.returncode == 0, done.stderr.decode(errors="replace")
+
+    def test_second_provider_refuses_to_work_without_handover_evidence(self, tmp_path: Path):
+        """The simulated finisher only acts on what the brief delivered; no evidence, no fix."""
+        from plumbcode.demo import AGENT_SCRIPT, _init_demo_repo
+
+        repo = tmp_path / "repo"
+        _init_demo_repo(repo)
+        done = subprocess.run(
+            [sys.executable, str(AGENT_SCRIPT), "finisher"],
+            cwd=repo,
+            input="# PlumbCode Handover Brief\n(no evidence)\n",
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 2 and "refusing to guess" in done.stderr
+        assert "if field or row" not in (repo / "src" / "csv_reader.py").read_text(encoding="utf-8")
+
+    def test_demo_refuses_a_non_empty_directory(self, tmp_path: Path, capsys):
+        (tmp_path / "precious.txt").write_text("user data", encoding="utf-8")
+        assert main(["demo", "--dir", str(tmp_path)]) == 2
+        assert "not empty" in capsys.readouterr().err
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["precious.txt"]
 
     def test_run_demo_local_only_uses_ollama(self):
         summary = run_demo(local_only=True, as_json=True)
-        assert summary["initial_provider"] == "ollama"
+        assert summary["initial_provider"] == "simulated-ollama"
         assert summary["status"] == "completed"
-        assert summary["final_provider"] == "ollama"
+        assert summary["final_provider"] == "simulated-ollama"
         assert summary["handovers"] == 0
 
     def test_cli_demo_subcommand(self, capsys):
@@ -266,7 +306,7 @@ class TestDemoEndToEnd:
         summary = run_demo(as_json=True)
         assert summary["status"] == "completed"
         commands = [o["command"] for o in summary["checkpoint"]["command_outcomes"]]
-        assert commands and all("-m unittest" in c and "pytest" not in c for c in commands)
+        assert any("-m unittest" in c for c in commands) and all("pytest" not in c for c in commands)
 
 
 class TestDemoPauseOnCooldown:
@@ -281,12 +321,12 @@ class TestDemoPauseOnCooldown:
         assert summary_paused["status"] == "completed"
 
         router = ProviderRouter(demo_dir)
-        router.mark_rate_limited("ollama", cooldown_seconds=3600)
+        router.mark_rate_limited("simulated-ollama", cooldown_seconds=3600)
         engine = SessionEngine(demo_dir, router=router)
         checkpoint = engine.start_session(
             goal="Blocked task",
             plan_steps=["Wait"],
-            preferred_provider="ollama",
+            preferred_provider="simulated-ollama",
         )
         assert checkpoint.status == "paused"
         assert checkpoint.active_provider is None
@@ -662,7 +702,7 @@ class TestCLIUX:
         with pytest.raises(SystemExit) as exc:
             main(["--version"])
         assert exc.value.code == 0
-        assert capsys.readouterr().out.strip() == "plumbcode 1.1.0"
+        assert capsys.readouterr().out.strip() == "plumbcode 1.2.0"
 
     def test_timeline_text_and_json(self, git_workspace: Path, capsys):
         base = ["--workspace", str(git_workspace)]
@@ -740,7 +780,9 @@ class TestCLIUX:
         assert main(["--no-color", "demo"]) == 0
         out = capsys.readouterr().out
         assert "Handover timeline" in out
-        assert "claude-code" in out and "codex" in out
+        assert "SIMULATED" in out
+        assert "simulated-claude-code" in out and "simulated-codex" in out
+        assert "FAILED before the handover and PASSES after" in out
         assert "[COMPLETED]" in out
 
     def test_module_entry_point_with_cp1252_pipe(self, git_workspace: Path):

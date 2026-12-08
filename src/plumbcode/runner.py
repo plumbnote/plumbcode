@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import subprocess
 import time
@@ -22,6 +21,35 @@ class SubprocessOutcome:
     duration_seconds: float = 0.0
 
 
+def resolve_executable(name: str, cwd: Path | str | None = None) -> str | None:
+    """Find a program on PATH only, never in the working directory or the workspace.
+
+    A checkout can contain a planted `claude.bat` or `git.exe`. `shutil.which` (Python 3.11
+    on Windows) and CreateProcess both look in the current directory before PATH, so bare
+    names are resolved here instead and anything located in `cwd` or the process's current
+    directory is skipped. A name given with an explicit path is the caller's own choice.
+    """
+    if not name:
+        return None
+    if os.path.dirname(name):
+        return name
+    forbidden = {os.path.normcase(os.path.realpath(d)) for d in (os.getcwd(), cwd) if d}
+    if os.name == "nt":
+        pathext = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+        has_ext = any(name.lower().endswith(e.lower()) for e in pathext)
+        candidates = [name] if has_ext else [name + e for e in pathext]
+    else:
+        candidates = [name]
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory or os.path.normcase(os.path.realpath(directory)) in forbidden:
+            continue
+        for candidate in candidates:
+            full = os.path.join(directory, candidate)
+            if os.path.isfile(full) and (os.name == "nt" or os.access(full, os.X_OK)):
+                return full
+    return None
+
+
 def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
     """Terminate a subprocess and all of its descendants cleanly."""
     if proc.poll() is not None:
@@ -29,7 +57,10 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
     try:
         if os.name == "nt":
             subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                [
+                    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
+                    "/PID", str(proc.pid), "/T", "/F",
+                ],
                 capture_output=True,
                 check=False,
             )
@@ -49,6 +80,81 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
                 pass
 
 
+if os.name == "nt":
+    import ctypes
+
+    _JOB_KILL_ON_CLOSE = 0x2000
+    _JOB_EXTENDED_LIMIT_INFO = 9
+
+    class _BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", ctypes.c_uint32),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", ctypes.c_uint32),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", ctypes.c_uint32),
+            ("SchedulingClass", ctypes.c_uint32),
+        ]
+
+    class _ExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _BasicLimits),
+            ("IoInfo", ctypes.c_uint64 * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateJobObjectW.restype = ctypes.c_void_p
+    _k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    _k32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    _k32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _k32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    _k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+    def _set_job_flags(job: int, flags: int) -> bool:
+        info = _ExtendedLimits()
+        info.BasicLimitInformation.LimitFlags = flags
+        return bool(
+            _k32.SetInformationJobObject(job, _JOB_EXTENDED_LIMIT_INFO, ctypes.byref(info), ctypes.sizeof(info))
+        )
+
+
+def _job_for(proc: subprocess.Popen[str]) -> int | None:
+    """Windows: put the child in a Job Object so its whole tree can be killed.
+
+    `taskkill /T` walks parent PIDs, so it misses a grandchild whose parent has already
+    exited. A job tracks every descendant, and kill-on-close also covers PlumbCode itself
+    being killed while a provider is running. Returns None elsewhere or on failure.
+    """
+    if os.name != "nt":
+        return None
+    job = _k32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    if _set_job_flags(job, _JOB_KILL_ON_CLOSE) and _k32.AssignProcessToJobObject(job, int(proc._handle)):
+        return job
+    _k32.CloseHandle(job)
+    return None
+
+
+def _release_job(job: int | None, kill: bool) -> None:
+    """Kill everything left in the job (timeout/interrupt) or let it go (normal exit)."""
+    if job is None:
+        return
+    if kill:
+        _k32.TerminateJobObject(job, 1)
+    else:
+        # A CLI that exited normally may have left a deliberate daemon (e.g. a model server).
+        _set_job_flags(job, 0)
+    _k32.CloseHandle(job)
+
+
 def run_subprocess(
     command: list[str],
     cwd: Path,
@@ -64,11 +170,16 @@ def run_subprocess(
     if env:
         merged_env.update(env)
 
-    resolved_command = list(command)
-    if resolved_command:
-        which_path = shutil.which(resolved_command[0])
-        if which_path:
-            resolved_command[0] = which_path
+    resolved = resolve_executable(command[0], cwd) if command else None
+    if resolved is None:
+        # Never fall back to a bare name: the OS would search the working directory.
+        return SubprocessOutcome(
+            command=list(command),
+            exit_code=127,
+            stderr=f"Command not found on PATH: {command[0] if command else ''}",
+            duration_seconds=round(time.monotonic() - start, 3),
+        )
+    resolved_command = [resolved, *command[1:]]
 
     popen_kwargs: dict = {
         "cwd": str(cwd),
@@ -102,8 +213,11 @@ def run_subprocess(
             duration_seconds=round(time.monotonic() - start, 3),
         )
 
+    job = _job_for(proc)
+    kill_job = True
     try:
         stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_seconds)
+        kill_job = False
         return SubprocessOutcome(
             command=list(command),
             exit_code=proc.returncode,
@@ -139,3 +253,5 @@ def run_subprocess(
             interrupted=True,
             duration_seconds=round(time.monotonic() - start, 3),
         )
+    finally:
+        _release_job(job, kill=kill_job)

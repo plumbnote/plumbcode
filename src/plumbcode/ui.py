@@ -45,6 +45,7 @@ _BADGE_TONES = {
     "READY": _GREEN,
     "ACTIVE": _GREEN,
     "COMPLETED": _GREEN,
+    "COMPLETED (UNVERIFIED)": _YELLOW,
     "PASSED": _GREEN,
     "COOLDOWN": _YELLOW,
     "PAUSED": _YELLOW,
@@ -241,7 +242,7 @@ def render_status_panel(checkpoint: Checkpoint, use_color: bool = False) -> str:
     lines = [
         heading("Session"),
         f"  ID:        {_clean(checkpoint.session_id)}",
-        f"  Status:    {_badge(checkpoint.status, use_color)}",
+        f"  Status:    {_badge(checkpoint.display_status, use_color)}",
         f"  Provider:  {_clean(checkpoint.active_provider or '(none)')}",
         f"  Handovers: {len(checkpoint.handover_history)}",
     ]
@@ -291,6 +292,17 @@ def _short_time(timestamp: str) -> str:
     return parsed.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _short_command(command: str) -> str:
+    """Show `python.exe -m unittest` instead of a long absolute interpreter path."""
+    match = re.match(r""""([^"]+)"|'([^']+)'|(\S+)""", command)
+    if not match:
+        return command
+    first = next(group for group in match.groups() if group)
+    if "/" not in first and "\\" not in first:
+        return command
+    return first.replace("\\", "/").rsplit("/", 1)[-1] + command[match.end():]
+
+
 def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Chronological view of handovers and command evidence for one session."""
     history = checkpoint.handover_history
@@ -312,7 +324,7 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
     for outcome in checkpoint.command_outcomes:
         rendered = [
             f"  ├─ [{_short_time(outcome.timestamp)}] "
-            f"{_badge(outcome.status, use_color)} {_clean(outcome.command, 72)}"
+            f"{_badge(outcome.status, use_color)} {_clean(_short_command(outcome.command), 72)}"
         ]
         if outcome.summary:
             rendered.append(f"  │    {_clean(outcome.summary, 160)}")
@@ -338,7 +350,7 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
         lines.extend(rendered)
 
     lines.append(
-        f"  └─ Current: {_badge(checkpoint.status, use_color)} "
+        f"  └─ Current: {_badge(checkpoint.display_status, use_color)} "
         f"@ {_clean(checkpoint.active_provider or '(none)')}"
     )
     if checkpoint.pause_reason:
@@ -382,7 +394,7 @@ def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> s
         heading("Handover replay"),
         f"Session:  {_clean(checkpoint.session_id)}",
         f"Goal:     {_clean(checkpoint.goal, 120)}",
-        f"Status:   {_badge(checkpoint.status, use_color)}",
+        f"Status:   {_badge(checkpoint.display_status, use_color)}",
         f"Provider: {_clean(checkpoint.active_provider or '(none)')}",
         "",
         render_handover_timeline(checkpoint, use_color=use_color),

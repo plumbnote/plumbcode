@@ -4,6 +4,8 @@ import datetime
 import json
 import os
 import re
+import tempfile
+import time
 from pathlib import Path
 
 from .models import (
@@ -14,14 +16,57 @@ from .models import (
 )
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"),
     re.compile(r"\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bgsk_[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+    re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}\b"),  # Stripe
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),  # Hugging Face
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}"),  # GitLab
+    re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{16,}"),
-    re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|secret[_-]?key|password)\s*[:=]\s*[\"']?)[A-Za-z0-9._/-]{12,}"),
+    re.compile(r"(?i)(Authorization[\"']?\s*[:=]\s*[\"']?Basic\s+)[A-Za-z0-9+/=_-]{8,}"),
+    # user:password@host in URLs
+    re.compile(r"(://[^/\s:@]+:)[^@\s/]{3,}(?=@)"),
+    # --api-key VALUE / --token=VALUE command-line flags
+    re.compile(r"(?i)(--?(?:api[_-]?key|token|secret|password)[=\s]+)[^\s\"']{8,}"),
 )
+
+# NAME=value / "name": "value" where NAME mentions a key, token, secret or password.
+# Groups: 1 prefix kept in the output, 2 key, 3 what follows the secret word in the key
+# (`s` in max_tokens), 4 separator, 5 opening quote, 6 value.
+_ASSIGNMENT_RE = re.compile(
+    r"(?i)(([\w.-]*(?:api[_-]?key|token|secret|password|passwd)([\w-]*))[\"']?\s*([:=])(?!=)\s*)([\"']?)([^\s\"',;]{4,})"
+)
+# Placeholders, not secrets: $VAR, ${VAR}, ${{ secrets.X }}, $(cmd), <your-key>, {name}, %VAR%, %(name)s.
+# Anything else starting with `$` is a real value (`$3cr3tP@ss`).
+_PLACEHOLDER_RE = re.compile(r"\$[A-Za-z_]\w*|\$[{(].*|<.*|\{.*|%\w+%|%\(\w+\)s|%s|\[REDACTED\].*")
+# Unquoted code: a call `get_secret(name)` or a subscript `tokens[0]`, `Optional[str]`.
+_CALL_OR_SUBSCRIPT_RE = re.compile(r"[A-Za-z_][\w.]*[(\[].*")
+# Unquoted attribute access `settings.api_key`.
+_DOTTED_NAME_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+
+
+def _redact_assignment(match: re.Match[str]) -> str:
+    prefix, key, key_suffix, separator, quote, value = match.groups()
+    keep = bool(_PLACEHOLDER_RE.fullmatch(value))
+    if not quote:
+        keep = keep or bool(_CALL_OR_SUBSCRIPT_RE.fullmatch(value))
+        # `api_key = settings.key` is code; `client_secret: a.b.c` and `CLIENT_SECRET=a.b.c` are values.
+        keep = keep or (separator == "=" and not key.isupper() and bool(_DOTTED_NAME_RE.fullmatch(value)))
+    if len(value) < 8:
+        # Short values are redacted only for an exact secret name (PASSWORD=hunter2), not for
+        # max_tokens=4096 or token_type, and not for bare words (token = None, api_key=api_key).
+        # shortcut: an unquoted all-letter password under 8 chars is not redacted; indistinguishable from code.
+        keep = keep or bool(key_suffix) or (not quote and value.replace("_", "").isalpha())
+    if keep:
+        return match.group(0)
+    return f"{prefix}{quote}[REDACTED]"
 
 
 def redact_secrets(text: str) -> str:
@@ -34,11 +79,41 @@ def redact_secrets(text: str) -> str:
             cleaned = pattern.sub(r"\1[REDACTED]", cleaned)
         else:
             cleaned = pattern.sub("[REDACTED]", cleaned)
-    return cleaned
+    return _ASSIGNMENT_RE.sub(_redact_assignment, cleaned)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write `text` to `path` through a unique temp file and an atomic rename.
+
+    The temp name is unique per call, so two PlumbCode processes in one repo cannot
+    collide on it. On Windows `os.replace` fails with PermissionError while another
+    process holds the destination open, so that is retried briefly.
+    """
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(50):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def _sanitize_checkpoint(checkpoint: Checkpoint) -> None:
     """Redact any secret-like tokens in checkpoint text fields in-place before writing."""
+    checkpoint.goal = redact_secrets(checkpoint.goal)
+    checkpoint.acceptance_criteria = [redact_secrets(c) for c in checkpoint.acceptance_criteria]
+    for step in checkpoint.plan:
+        step.description = redact_secrets(step.description)
     checkpoint.next_action = redact_secrets(checkpoint.next_action)
     if checkpoint.pause_reason:
         checkpoint.pause_reason = redact_secrets(checkpoint.pause_reason)
@@ -112,20 +187,8 @@ class CheckpointStore:
         ).isoformat()
         path = self._path_for(checkpoint.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(".json.tmp")
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(checkpoint.to_dict(), f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, path)
-
-        # Atomically update latest pointer
-        latest_tmp = self.latest_file.with_suffix(".txt.tmp")
-        with open(latest_tmp, "w", encoding="utf-8") as f:
-            f.write(checkpoint.session_id)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(latest_tmp, self.latest_file)
+        atomic_write_text(path, json.dumps(checkpoint.to_dict(), indent=2))
+        atomic_write_text(self.latest_file, checkpoint.session_id)
 
         return path
 
@@ -140,8 +203,14 @@ class CheckpointStore:
         if not path.exists():
             raise FileNotFoundError(f"Checkpoint not found: {session_id}")
 
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{path} is not valid JSON ({exc}). "
+                "Pick another session with `plumbcode history` and `plumbcode resume --session ID`."
+            ) from exc
 
         return Checkpoint.from_dict(data)
 
@@ -270,6 +339,11 @@ class CheckpointStore:
         if workspace.diff_stat:
             lines.append("Diff stat:")
             lines.append(workspace.diff_stat)
+        if workspace.diff_excerpt:
+            lines.append("Uncommitted diff (secret files excluded, long diffs truncated):")
+            lines.append("```diff")
+            lines.append(workspace.diff_excerpt)
+            lines.append("```")
         lines.append("")
         lines.append("## Evidence / Command Outcomes")
         if checkpoint.command_outcomes:
@@ -309,4 +383,6 @@ class CheckpointStore:
             )
             lines.append("")
 
-        return "\n".join(lines)
+        # Checkpoints are redacted on save; redact again here so a brief rendered from an
+        # unsaved checkpoint can never carry a secret to the next provider.
+        return redact_secrets("\n".join(lines))
