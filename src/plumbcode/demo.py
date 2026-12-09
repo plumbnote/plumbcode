@@ -130,7 +130,7 @@ class SimulatedCliAdapter(ProviderAdapter):
         super().__init__(config)
         self.name = config.name
         self.display_name = config.display_name
-        self.is_local = config.local
+        self.is_local = config.name.endswith("ollama")
         self.role = role
 
     def check_available(self) -> tuple[bool, str]:
@@ -157,7 +157,6 @@ def _demo_config(local_only: bool) -> tuple[ProjectConfig, dict[str, ProviderAda
         name: ProviderConfig(
             name=name,
             display_name=name,
-            local=name.endswith("ollama"),
         )
         for name in roles
     }
@@ -172,7 +171,7 @@ def _demo_config(local_only: bool) -> tuple[ProjectConfig, dict[str, ProviderAda
     return config, adapters
 
 
-def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool) -> None:
+def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool, kept_at: Path | None = None) -> None:
     print("PlumbCode handover demo: CSV parser bug, usage limit, provider handover")
     print("Providers are SIMULATED (a scripted local CLI: no account, no network, no model).")
     print("Real: the Git repo, subprocess pipeline, limit detection, checkpoint, brief and test runs.")
@@ -185,7 +184,10 @@ def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool) ->
         print("Result: the regression test PASSES; no handover was needed in local-only mode.")
     else:
         print(f"Result: demo did not complete (status={summary['status']}).")
-    print("Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
+    if kept_at is not None:
+        print(f"Kept at: {kept_at}   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
+    else:
+        print("Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
 
 
 def run_demo(
@@ -255,6 +257,7 @@ def run_demo(
                 summary,
                 checkpoint,
                 use_color=supports_color() if use_color is None else use_color,
+                kept_at=demo_dir if (keep or not owns_temp) else None,
             )
 
         return summary

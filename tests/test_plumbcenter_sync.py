@@ -184,7 +184,7 @@ class TestPlumbCenterSchemaAndKeyringSync:
                 "opencode": FailoverAdapter("opencode", "completed", "OpenCode completed via Groq/Gemini"),
             },
         )
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "opencode"
         assert len(final_cp.handover_history) == 2
 
@@ -257,3 +257,35 @@ class TestPR3ReviewerRegressions:
         assert "credential present" in out
         assert "codex" in out
         assert "qwen2.5-coder:7b" in out
+
+
+def test_secret_lookup_reads_contract_name_first_and_legacy_name_second(tmp_path: Path, monkeypatch):
+    """SU-01: PlumbCenter stores keys as `<id>`; older installs still have `provider.<id>`."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    seen: list[str] = []
+
+    class _RecordingKeyring(_FakeKeyring):
+        def get_password(self, service, account):
+            seen.append(account)
+            return super().get_password(service, account)
+
+    kr = _RecordingKeyring({(KEYRING_SERVICE_NAME, "openai"): "sk-contract-name"})
+    assert has_plumbcenter_secret("openai", home=tmp_path, keyring_module=kr) is True
+    assert seen == ["openai"]
+
+    empty = _FakeKeyring({})
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
+    # Contract name first (secrets/<id>.bin), then every legacy name.
+    for name in ("anthropic.bin", "anthropic.dpapi", "provider.anthropic.bin"):
+        (secrets_dir / name).write_bytes(b"blob")
+        assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is True, name
+        (secrets_dir / name).unlink()
+    (secrets_dir / "anthropic.bin").write_bytes(b"")  # empty file is not a key
+    assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is False
+    (secrets_dir / "anthropic.bin").unlink()
+    (secrets_dir / "provider.anthropic.dpapi").write_bytes(b"blob")
+    assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is True
+    (secrets_dir / "provider.anthropic.dpapi").unlink()
+    assert has_plumbcenter_secret("anthropic", home=tmp_path, keyring_module=empty) is False

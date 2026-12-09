@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from plumbcode.git_utils import capture_workspace_snapshot
+from plumbcode.git_utils import capture_workspace_snapshot, is_git_repo
 from plumbcode.models import ProjectConfig
 from plumbcode.plumbcenter import (
     default_providers_path,
@@ -19,6 +19,7 @@ from plumbcode.plumbcenter import (
 )
 from plumbcode.providers import ProviderRouter, load_config
 from plumbcode.runner import run_subprocess
+from plumbcode.trust import is_trusted, needs_trust
 from plumbcode.ui import render_table
 
 
@@ -62,6 +63,9 @@ class DoctorReport:
             },
             "checks": [c.to_dict() for c in self.checks],
         }
+
+
+_AGENT_CONFIG_FILES = (".claude", ".codex", ".mcp.json", "opencode.json", "AGENTS.md", "CLAUDE.md")
 
 
 def _probe_http_endpoint(url: str, timeout: float = 2.0) -> tuple[bool, str]:
@@ -113,7 +117,7 @@ def run_doctor(
 
     # 1. Git workspace check
     snapshot = capture_workspace_snapshot(workspace)
-    if (workspace / ".git").exists():
+    if is_git_repo(workspace):
         changed_count = len(set(snapshot.changed_files) | set(snapshot.untracked_files))
         checks.append(
             DoctorCheck(
@@ -133,6 +137,20 @@ def run_doctor(
             )
         )
 
+    # Headless provider runs (`claude -p`, `codex exec`) skip the CLIs' own workspace-trust prompts,
+    # so repo-supplied agent settings, hooks, instructions and MCP servers apply without asking.
+    agent_files = [n for n in _AGENT_CONFIG_FILES if (workspace / n).exists()]
+    if agent_files:
+        checks.append(
+            DoctorCheck(
+                "workspace",
+                "agent config",
+                "warn",
+                f"{', '.join(agent_files)} present: provider CLIs apply them without a prompt when PlumbCode runs "
+                "them headless; review them in a repo you did not write",
+            )
+        )
+
     # 2. Project .plumbcode/config.json check
     cfg_path = workspace / ".plumbcode" / "config.json"
     if cfg_path.exists():
@@ -142,6 +160,15 @@ def run_doctor(
                 raise ValueError("top-level JSON must be an object")
             config = load_config(workspace)
             mode = "local-only" if config.local_only else "multi-provider"
+            if needs_trust(config) and not is_trusted(workspace, config):
+                checks.append(
+                    DoctorCheck(
+                        "config",
+                        "trust",
+                        "warn",
+                        "config runs commands you have not trusted yet (review: `plumbcode trust`)",
+                    )
+                )
             checks.append(
                 DoctorCheck(
                     category="config",
@@ -235,7 +262,12 @@ def run_doctor(
                         category="keyring",
                         name=vendor,
                         status="ok" if has_key else "warn",
-                        detail="credential present" if has_key else "no keyring/DPAPI/env credential detected",
+                        detail=(
+                            "credential present"
+                            if has_key
+                            else "no keyring/DPAPI/env credential detected (keyring needs the optional "
+                            "`keyring` package; CLIs that use their own login are unaffected)"
+                        ),
                     )
                 )
                 if probe_endpoints and entry.get("base_url"):
@@ -269,7 +301,13 @@ def run_doctor(
 
     # 4. Provider CLI availability & quota/cooldown health
     router = ProviderRouter(workspace, config=config)
-    statuses = router.list_statuses(check_availability=True)
+    try:
+        statuses = router.list_statuses(check_availability=True)
+    except ValueError as exc:
+        # Corrupt provider_state.json: report it instead of dying, so doctor can still diagnose.
+        checks.append(DoctorCheck("quota", "provider_state.json", "error", str(exc)))
+        router.load_states = lambda: {}  # type: ignore[method-assign]
+        statuses = router.list_statuses(check_availability=True)
     adapters = router.get_adapters()
     any_ready = False
     for row in statuses:
@@ -290,6 +328,17 @@ def run_doctor(
             )
         elif row["is_available"]:
             any_ready = True
+            timeout = config.providers[name].timeout_seconds if name in config.providers else 0
+            if 0 < timeout < 1800:
+                checks.append(
+                    DoctorCheck(
+                        "provider",
+                        f"{name} timeout",
+                        "warn",
+                        f"runs are stopped after {timeout}s; coding tasks often take longer "
+                        f"(`plumbcode config --timeout {name} 7200`, or 0 for no limit)",
+                    )
+                )
             checks.append(
                 DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}")
             )

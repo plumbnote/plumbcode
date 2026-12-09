@@ -1,4 +1,4 @@
-<img src="assets/plumbcode.png" alt="PlumbCode" width="580">
+<img src="https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/plumbcode.png" alt="PlumbCode" width="580">
 
 # PlumbCode
 
@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
-**Never lose a coding session to a rate limit again.** PlumbCode hands your task from Claude Code to Codex, Kimi Code, OpenCode, or a local Ollama model the moment one hits its usage limit, in the same Git working tree, with the goal, plan, diff, and failing-test evidence intact.
+**Keep a coding session going when an AI coding CLI hits its usage limit.** When PlumbCode detects a limit, it hands your task from Claude Code to Codex, Kimi Code, OpenCode, or a local Ollama model in the same Git working tree, with the goal, plan, diff, and failing-test evidence. Beta: the handover has not yet been verified against live, paid CLI sessions.
 
 ### Install
 
@@ -31,13 +31,13 @@ plumbcode wizard     # pick your provider order (auto-detects PlumbCenter)
 plumbcode demo       # watch a real quota handover end-to-end, no accounts needed
 ```
 
-The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. They install the `main` branch; pin a released version with `PLUMBCODE_REF=v1.1.0`. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the current `main` branch, which is unreleased beta code (it reports version 1.2.0, which has no release tag yet). `PLUMBCODE_REF=<tag>` installs a tagged release instead, but do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which `main` fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode**, and a local **Ollama** model. When the active provider hits a usage or rate limit, PlumbCode places it on cooldown, captures an atomic checkpoint (goal, plan, git diff, changed files, and test evidence), and hands the session to the next eligible provider in the same Git working tree.
 
-**Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by 260+ automated tests and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
+**Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by an automated test suite and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
 
-![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](assets/handover.gif)
+![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/handover.gif)
 
 *Concept animation, not a recording. For the real thing, run `plumbcode demo`.*
 
@@ -46,11 +46,11 @@ Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode
 Imagine you ask Claude Code to fix a parser that drops the last row of a CSV file. It writes a regression test and reproduces the bug. Then its usage window closes before it can edit the parser.
 
 1. **Tell a limit from an ordinary failure.** PlumbCode reads the CLI's exit code and the end of its output. Usage and rate limits start a handover. A login problem or a network error does not: the session stops with a reason you can act on, and no provider is put on cooldown.
-2. **Checkpoint what exists.** The goal, acceptance criteria, plan progress, the uncommitted git diff and the changed files are written atomically to `.plumbcode/checkpoints/`. If you set a `verify_command` (for example `pytest -q`), PlumbCode runs it itself and stores the real result, so the failing test travels with the session. Agents can record progress as they go with `plumbcode checkpoint --step-done ...`.
+2. **Checkpoint what exists.** The goal, acceptance criteria, plan progress, the git diff since the session started (staged, unstaged and committed work, plus the list of new commits) and the changed files are written atomically to `.plumbcode/checkpoints/`. If you set a `verify_command` (for example `pytest -q`), PlumbCode runs it itself and stores the real result, so the failing test travels with the session. Agents can record progress as they go with `plumbcode checkpoint --step-done ...`.
 3. **Choose the next eligible provider.** PlumbCode follows your fallback order, skips disabled or cooling-down providers, and enforces `local_only` when enabled. Handovers per run are capped (`--max-handovers`, default 4), so two limited providers cannot bounce a session forever.
-4. **Resume, then check.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the handover brief in the same working tree. When it reports it is done, PlumbCode runs `verify_command` again. A failing check pauses the session instead of marking it completed. If every provider is unavailable, the session pauses with its checkpoint intact.
+4. **Resume, then check.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the handover brief in the same working tree. When it reports it is done, PlumbCode runs `verify_command` again. A failing check pauses the session instead of marking it completed. Without a `verify_command`, an exit code of 0 is recorded as `unverified`, not `completed`, and no plan step is ticked. If every provider is unavailable, the session pauses with its checkpoint intact.
 
-PlumbCode only reads your Git state (`status`, `diff`, `rev-parse`). It never resets, cleans, stashes or checks out anything in your working tree. The one thing it writes is `git init`, when you start a session in a folder that is not a repository yet.
+PlumbCode only reads your Git state (`status`, `diff`, `log`, `rev-parse`), with repository hooks, fsmonitor and external diff drivers switched off. It never resets, cleans, stashes or checks out anything in your working tree. The one Git write is `git init`, run only by `plumbcode start` in a folder that is not inside any repository. Its own state lives in `.plumbcode/`, which gets a `.gitignore` of `*` so checkpoints, diffs and provider output are never committed by accident.
 
 ### Example handover
 
@@ -173,12 +173,14 @@ There are three levels: **verified live** (a real session was handed over end to
 
 The full handover brief goes to the CLI on stdin and is also saved to `.plumbcode/handover_brief.md`; the command-line argument is a one-line instruction that points at it.
 
-Depending on your CLI settings, a non-interactive run may not be allowed to edit files. Grant that explicitly per provider with `extra_args` in `.plumbcode/config.json`, for example `["--permission-mode", "acceptEdits"]` for `claude`, `["-s", "workspace-write"]` for `codex`, or `["--auto"]` for `opencode`.
+Depending on your CLI settings, a non-interactive run may not be allowed to edit files (not verified against live sessions). If so, the CLI can exit 0 without changing anything; PlumbCode then records the session as `unverified`, so set a `verify_command`. Grant edit permission explicitly per provider with `extra_args` in `.plumbcode/config.json`, for example `["--permission-mode", "acceptEdits"]` for `claude`, `["-s", "workspace-write"]` for `codex`, or `["--auto"]` for `opencode`.
 
 > **Check permissions and untrusted checkouts before running `plumbcode run`.**
-> - `KimiCodeAdapter` invokes `kimi --print --prompt`, where `--print` implies `--yolo` (auto-approves actions).
+> - `KimiCodeAdapter` invokes `kimi --print --prompt`, where `--print` implies `--yolo` (auto-approves actions). PlumbCode therefore never routes to Kimi Code automatically (at start or on a handover) unless the config sets `"allow_auto_approve": true`; `--provider kimi-code` still selects it explicitly.
 > - `OllamaAdapter` runs `ollama run`, which prints advisory text without editing files; PlumbCode pauses the session for review (`paused`) instead of marking plan steps completed.
-> - `command`, `extra_args`, `verify_command` and `hooks` are read from `.plumbcode/config.json` and executed by `run`, `handover` and `resume --run`; inspect that file first in an untrusted checkout. `doctor`, `status`, `history` and `timeline` never execute anything from it.
+> - `command`, `extra_args`, `verify_command`, `hooks`, `allow_auto_approve` and an Ollama `model` from another registry (a name with `/`) are read from `.plumbcode/config.json` and executed by `run`, `handover` and `resume --run`. A config that sets any of them beyond the built-in CLI names is **untrusted until you approve it**: PlumbCode shows the commands and asks (on a terminal), or refuses with exit 2 until you run `plumbcode trust` or pass `--trust`. The approval is stored in `~/.plumbnote/plumbcode-trust.json` (not in the repo), pinned to a SHA-256 of those fields, so any change needs approving again. Changes you make with `plumbcode config` keep an already trusted config trusted. `doctor`, `status`, `history` and `timeline` never execute anything from it.
+> - Headless runs (`claude -p`, `codex exec`) skip each CLI's own workspace-trust prompt, so a repo's `.claude/` settings and hooks, `CLAUDE.md`/`AGENTS.md` instructions and `.mcp.json` servers apply without asking. `plumbcode doctor` warns when such files are present.
+> - Each provider CLI gets your environment minus other vendors' API keys (for example `codex` does not see `ANTHROPIC_API_KEY`; OpenCode, which routes to many vendors, sees all of them). Other credentials such as `GITHUB_TOKEN` or `AWS_*` are still passed.
 > - Full multiline handover briefs are delivered via UTF-8 `stdin` and saved to `.plumbcode/handover_brief.md` so Windows `.cmd` shims work cleanly without argument truncation.
 
 All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interruption handling and feed output through `plumbcode.quota.detect_quota_signal` (including automatic `retry-after` duration parsing).
@@ -189,7 +191,8 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | --- | --- |
 | `plumbcode init` | Create `.plumbcode/config.json` (supports `--order`, `--local-only`, `--force`, `--wizard`) |
 | `plumbcode wizard` | Interactive setup wizard with PlumbCenter `~/.plumbnote/providers.json` detection |
-| `plumbcode config` | View or update provider order, `local_only`, enable/disable, `--verify COMMAND`, `--cooldown` / `--clear-cooldown` |
+| `plumbcode config` | View or update provider order, `local_only`, enable/disable, `--verify COMMAND`, `--timeout PROVIDER SECONDS`, `--cooldown` / `--clear-cooldown` |
+| `plumbcode trust` | Review and approve the commands a workspace's config runs (`--revoke` to forget) |
 | `plumbcode providers` | Render structured provider table with readiness, cooldowns, and `--check` live probes |
 | `plumbcode start` | Start a new session with goal, plan steps, and acceptance criteria |
 | `plumbcode checkpoint` | Inspect, render handover brief (`--brief`), or update steps, decisions, and command outcomes |
@@ -197,24 +200,36 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode timeline` | Render visual chronological handover & command evidence timeline |
 | `plumbcode history` | List every session in the workspace, newest first (`--json`) |
 | `plumbcode handover` | Hand the active session to the next eligible provider (or pause if none eligible) |
-| `plumbcode resume` | Resume a paused session (`--replay`, `--interactive`, `--run`, `--stream`, `--provider`) |
+| `plumbcode resume` | Show the brief and the provider a resume would use, changing nothing; `--run` resumes and executes (`--replay`, `--interactive`, `--stream`, `--provider`) |
 | `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
 | `plumbcode doctor` | Verify Git workspace, `~/.plumbnote/providers.json` (`PLUMBNOTE_HOME`), keyring credentials, and provider/quota health |
 | `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
-Global flags go before the command: `--workspace PATH`, `--no-color`, `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
+Global flags: `--workspace PATH` and `--no-color` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
-Exit codes: `0` success, `1` the session did not complete or was not found, `2` bad input or a corrupt state file (the message names the file), `130` interrupted with Ctrl+C. Errors go to stderr.
+Exit codes, the same in every Plumb app (errors go to stderr):
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | The check ran and found something (a broken handoff, a rejected or unconfirmed repair, a failed gate). |
+| 2 | Could not do it: wrong command line, or bad, missing, empty or corrupt input, an unknown app, or the operation or fetch failed. |
+| 3 | PlumbGate only: the call is held for approval. |
+| 4 | PlumbGate only: the call is denied. |
+| 130 | Interrupted (Ctrl+C). |
+
+In PlumbCode, `1` means the session did not complete (including `unverified`), and `2` also covers a missing session, a workspace that another PlumbCode run is using, and a corrupt state file (the message names the file).
 
 ## Multi-provider configuration
 
 Project configuration lives at `.plumbcode/config.json`:
 
 - **`provider_order`** — fallback sequence (default: `claude-code`, `codex`, `kimi-code`, `opencode`, `ollama`)
-- **`local_only`** — when `true`, only local providers (`ollama`) are eligible; cloud providers are never invoked, including by `run` on a session that started on one
-- **`verify_command`** — optional test command (for example `pytest -q`). PlumbCode runs it itself when a provider hits a limit, so the next provider gets real test output, and again when a provider reports completion. If it fails, the session is paused, not completed. Without it, completion is taken from the CLI's exit code and labelled as such. Set it with `plumbcode config --verify "pytest -q"`.
-- **Per-provider settings** — `enabled`, `cooldown_seconds`, `command`, `model`, `timeout_seconds`, `extra_args`, `capabilities`
+- **`local_only`** — when `true`, only local providers are eligible; cloud providers are never invoked, including by `run` on a session that started on one. Whether a provider is local is decided by its adapter, not by a config flag: only Ollama counts, and only with a loopback `OLLAMA_HOST` and a model that is not an Ollama cloud model (`:cloud` / `-cloud`)
+- **`verify_command`** — optional test command (for example `pytest -q`). PlumbCode runs it itself when a provider hits a limit, so the next provider gets real test output, and again when a provider reports completion. If it fails, the session is paused, not completed. Without it, an exit code of 0 is recorded as `unverified` (exit code 1 from `run`), and plan steps stay as the agent marked them. Set it with `plumbcode config --verify "pytest -q"`.
+- **`allow_auto_approve`** — `false` by default; set `true` to let automatic routing pick CLIs whose headless mode approves every action (Kimi Code)
+- **Per-provider settings** — `enabled`, `cooldown_seconds` (default 900, 5 hours for `claude-code`), `command`, `model`, `timeout_seconds` (default 7200; `0` = no limit; `plumbcode config --timeout PROVIDER SECONDS`), `extra_args`, `capabilities` (display only). Values of the wrong type are rejected with an error that names the file and field.
 
 Cooldown timestamps persist in `.plumbcode/provider_state.json`. Atomic session checkpoints live under `.plumbcode/checkpoints/`.
 
@@ -249,11 +264,11 @@ All optional. PlumbCode has no `.env` file; it reads these from the process envi
 
 | Variable | Used by | Effect |
 | --- | --- | --- |
-| `PLUMBNOTE_HOME` | `wizard`, `doctor` | Directory holding `providers.json` (default `~/.plumbnote`) |
+| `PLUMBNOTE_HOME` | `wizard`, `doctor`, trust | Directory holding `providers.json` and `plumbcode-trust.json` (default `~/.plumbnote`) |
 | `OLLAMA_HOST` | Ollama adapter | Ollama server URL for the availability probe (default `http://127.0.0.1:11434`) |
 | `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never read or logged) when reporting PlumbCenter credentials |
-| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install, alternate pip source, venv location for the fallback install |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never logged) when reporting PlumbCenter credentials |
+| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `main`, unreleased), alternate pip source, venv location for the fallback install |
 
 ## Project structure
 
@@ -268,6 +283,7 @@ src/plumbcode/
   runner.py       subprocess runner with timeouts and process-tree kill
   git_utils.py    branch / changed files / diff snapshot of the workspace
   hooks.py        pre/post-handover hooks
+  trust.py        hash-pinned approval of the commands a workspace config runs
   ledger.py       usage & handover ledger and `report` exports
   doctor.py       `doctor` health checks
   plumbcenter.py  optional PlumbCenter import (metadata only, never secrets)
@@ -286,9 +302,9 @@ install.sh, install.ps1   one-line installers
 | Login or API key problem | Session stops as `failed` with "Authentication failure"; no cooldown, no handover |
 | DNS, TLS or connection error | Session stops as `failed` with "Network problem"; no cooldown, no handover |
 | Any other non-zero exit | Session stops as `failed` with the CLI's own message |
-| Timeout or Ctrl+C | The whole process tree is killed (a Job Object on Windows, a process group elsewhere); session `paused`, the command is flagged "verify before retrying" |
+| Timeout (default 2 hours, configurable) or Ctrl+C | The whole process tree is killed (a Job Object on Windows, a process group elsewhere); session `paused`, the command is flagged "verify before retrying" |
 | CLI not installed | Skipped without cooldown; next provider in the order |
-| Exit 0 | `verify_command` decides; see above |
+| Exit 0 | `verify_command` decides; without one the session is `unverified` |
 
 `plumbcode resume --run` continues a paused or failed session. Checkpoints are written to a temporary file and renamed, so an interruption leaves the previous checkpoint intact; `plumbcode doctor` reports corrupt or half-written files.
 
@@ -299,6 +315,9 @@ install.sh, install.ps1   one-line installers
 - Secret redaction is best effort (known key formats, `token=`/`secret:`/`password=` assignments, PEM blocks, URL passwords; `.env` and key files are left out of diffs). Review `.plumbcode/` before sharing it.
 - The next provider gets a brief, not the previous provider's conversation.
 - Ollama is advisory: `ollama run` prints text and cannot edit files, so such a session pauses for review.
+- A CLI that prints its limit message but exits 0 is not detected as limited (not verified whether any current CLI does this).
+- On POSIX, closing the terminal or `kill` stops the provider's process group; `kill -9` of PlumbCode itself does not.
+- One `plumbcode run` per workspace at a time; a second one is refused.
 
 ## Running tests & CI
 
@@ -307,7 +326,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10, 3.11, and 3.12 on Ubuntu and Windows, and runs both one-line installers on Ubuntu, macOS, and Windows (including Windows PowerShell 5.1).
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10 to 3.13 on Ubuntu and Windows (and 3.12 on macOS), and runs both one-line installers on Ubuntu, macOS, and Windows (including Windows PowerShell 5.1).
 
 ## Release, Contributing & Security
 

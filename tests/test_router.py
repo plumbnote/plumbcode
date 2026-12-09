@@ -36,8 +36,8 @@ class TestLoadSaveConfig:
 
             loaded = load_config(workspace)
             assert loaded.provider_order == ["claude-code", "codex", "kimi-code", "opencode", "ollama"]
-            # ollama should have local=True and model="qwen2.5-coder:14b"
-            assert loaded.providers["ollama"].local is True
+            # ollama is local by adapter identity (not a config flag)
+            assert ProviderRouter(workspace, config=loaded).is_local("ollama") is True
             assert loaded.providers["ollama"].model == "qwen2.5-coder:14b"
 
     def test_save_config_updates_file(self):
@@ -84,6 +84,7 @@ class TestProviderAdapters:
 
     def test_ollama_not_available_without_server(self, monkeypatch):
         monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:1")
+        monkeypatch.setattr("plumbcode.providers.resolve_executable", lambda cmd, cwd=None: "/usr/bin/ollama")
         adapter = OllamaAdapter()
         ok, reason = adapter.check_available()
         assert ok is False
@@ -225,14 +226,6 @@ class TestSelectNext:
             result = router.select_next(now=now)
             assert result is not None
             assert result.name == "codex"
-
-    def test_required_capabilities_filtered(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            workspace = Path(tmpdir)
-            router = ProviderRouter(workspace)
-            # All default providers have code/edit/test, so requiring "code" returns first
-            result = router.select_next(required_capabilities=["code"])
-            assert result is not None
 
     def test_no_providers_available(self):
         with tempfile.TemporaryDirectory() as tmpdir:

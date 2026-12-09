@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plumbcode"
-version = "1.2.0"
+dynamic = ["version"]
 description = "Multi-provider AI coding handover CLI for a shared Git workspace."
 readme = "README.md"
 license = "MIT"
@@ -34,6 +34,7 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Build Tools",
 ]
 
@@ -49,8 +50,16 @@ plumbcode = "plumbcode.cli:main"
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 
+[tool.setuptools.dynamic]
+# One version source: plumbcode.__version__.
+version = { attr = "plumbcode.__version__" }
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["allow_version_probe: keep the real doctor --version probe (PATH is still filtered)"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

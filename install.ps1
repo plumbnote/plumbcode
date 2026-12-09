@@ -11,6 +11,7 @@
     $ErrorActionPreference = 'Stop'
 
     $ref = if ($env:PLUMBCODE_REF) { $env:PLUMBCODE_REF } else { 'main' }
+    if ($ref -eq 'main') { Write-Host 'plumbcode-install: note: installing the unreleased main branch (beta); set PLUMBCODE_REF=<tag> to install a release' }
     $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "git+https://github.com/plumbnote/plumbcode.git@$ref" }
 
     function Write-Step($msg) { Write-Host "plumbcode-install: $msg" }

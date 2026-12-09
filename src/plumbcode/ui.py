@@ -103,6 +103,16 @@ def _finalize(lines: list[str]) -> str:
     return text
 
 
+_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
+_CONTROL_KEEP_LINES_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def clean_multiline(text: str) -> str:
+    """Strip terminal escape/control sequences (ANSI, OSC titles/links/clipboard) but keep newlines and tabs."""
+    text = _OSC_RE.sub("", _ANSI_RE.sub("", text))
+    return _CONTROL_KEEP_LINES_RE.sub("", text)
+
+
 def _clean(value: object, limit: int | None = None) -> str:
     """Flatten untrusted text to one line with no terminal control sequences."""
     text = _ANSI_RE.sub("", str(value))
@@ -389,7 +399,9 @@ def render_streaming_event(event: dict, use_color: bool = False) -> str:
 
 def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Render a full interactive handover replay summary for ``plumbcode resume --replay``."""
-    heading = lambda text: _style(text, _BOLD, _CYAN, use_color=use_color)
+    def heading(text: str) -> str:
+        return _style(text, _BOLD, _CYAN, use_color=use_color)
+
     lines = [
         heading("Handover replay"),
         f"Session:  {_clean(checkpoint.session_id)}",

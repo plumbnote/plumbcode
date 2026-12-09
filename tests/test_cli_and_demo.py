@@ -282,6 +282,13 @@ class TestDemoEndToEnd:
         assert "not empty" in capsys.readouterr().err
         assert sorted(p.name for p in tmp_path.iterdir()) == ["precious.txt"]
 
+    def test_demo_keep_says_where_the_repo_is(self, tmp_path: Path, capsys):
+        demo_dir = tmp_path / "kept"
+        assert main(["demo", "--keep", "--dir", str(demo_dir)]) == 0
+        out = capsys.readouterr().out
+        assert f"Kept at: {demo_dir.resolve()}" in out
+        assert "plumbcode demo --keep" not in out
+
     def test_run_demo_local_only_uses_ollama(self):
         summary = run_demo(local_only=True, as_json=True)
         assert summary["initial_provider"] == "simulated-ollama"
@@ -604,7 +611,7 @@ class TestWizard:
     def test_init_wizard_rejects_conflicting_flags(self, git_workspace: Path):
         assert (
             main(["--workspace", str(git_workspace), "init", "--wizard", "--local-only"])
-            == 1
+            == 2
         )
 
     def test_closed_stdin_cancels_cleanly(
@@ -720,7 +727,7 @@ class TestCLIUX:
 
     @pytest.mark.parametrize("command", ["timeline", "status", "run"])
     def test_missing_session_fails(self, git_workspace: Path, command: str):
-        assert main(["--workspace", str(git_workspace), command]) == 1
+        assert main(["--workspace", str(git_workspace), command]) == 2
 
     def test_status_and_providers_render(self, git_workspace: Path, capsys):
         base = ["--workspace", str(git_workspace), "--no-color"]
@@ -742,10 +749,10 @@ class TestCLIUX:
         main(base + ["init"])
         main(base + ["start", "--goal", "Run it"])
         capsys.readouterr()
-        assert main(base + ["run", "--json"]) == 0
+        assert main(base + ["run", "--json"]) == 1  # exit 0 alone is "unverified", not completed
         payload = json.loads(capsys.readouterr().out)
         assert calls == ["claude-code"]
-        assert payload["checkpoint"]["status"] == "completed"
+        assert payload["checkpoint"]["status"] == "unverified"
 
     def test_run_never_sends_work_to_cloud_in_local_only(
         self, git_workspace: Path, monkeypatch, capsys
@@ -756,7 +763,7 @@ class TestCLIUX:
         main(base + ["init"])
         main(base + ["start", "--goal", "Private", "--provider", "claude-code"])
         main(base + ["config", "--local-only", "true"])
-        assert main(base + ["run"]) == 0
+        assert main(base + ["run"]) == 1  # unverified
         assert calls == ["ollama"]
 
     def test_run_does_not_execute_paused_session(

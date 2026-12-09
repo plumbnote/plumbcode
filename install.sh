@@ -9,6 +9,9 @@
 set -eu
 
 REF="${PLUMBCODE_REF:-main}"
+if [ "$REF" = main ]; then
+    printf '%s\n' "plumbcode-install: note: installing the unreleased main branch (beta); set PLUMBCODE_REF=<tag> to install a release"
+fi
 SRC="${PLUMBCODE_SOURCE:-git+https://github.com/plumbnote/plumbcode.git@$REF}"
 BIN_DIR="$HOME/.local/bin"
 

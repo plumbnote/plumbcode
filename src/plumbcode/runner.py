@@ -21,6 +21,9 @@ class SubprocessOutcome:
     duration_seconds: float = 0.0
 
 
+_CMD_METACHARS = frozenset('"&|<>^%!\r\n')
+
+
 def resolve_executable(name: str, cwd: Path | str | None = None) -> str | None:
     """Find a program on PATH only, never in the working directory or the workspace.
 
@@ -34,6 +37,7 @@ def resolve_executable(name: str, cwd: Path | str | None = None) -> str | None:
     if os.path.dirname(name):
         return name
     forbidden = {os.path.normcase(os.path.realpath(d)) for d in (os.getcwd(), cwd) if d}
+    inside = os.path.join(os.path.normcase(os.path.realpath(cwd)), "") if cwd else ""
     if os.name == "nt":
         pathext = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
         has_ext = any(name.lower().endswith(e.lower()) for e in pathext)
@@ -41,7 +45,13 @@ def resolve_executable(name: str, cwd: Path | str | None = None) -> str | None:
     else:
         candidates = [name]
     for directory in os.environ.get("PATH", "").split(os.pathsep):
-        if not directory or os.path.normcase(os.path.realpath(directory)) in forbidden:
+        # Relative entries (`.`, `./node_modules/.bin`) and anything inside the checkout can be
+        # planted by the repo. (The process cwd is skipped exactly, not its subfolders: it is
+        # often the home folder, which holds ~/.local/bin.)
+        if not directory or not os.path.isabs(directory):
+            continue
+        real = os.path.normcase(os.path.realpath(directory))
+        if real in forbidden or (inside and real.startswith(inside)):
             continue
         for candidate in candidates:
             full = os.path.join(directory, candidate)
@@ -155,12 +165,42 @@ def _release_job(job: int | None, kill: bool) -> None:
     _k32.CloseHandle(job)
 
 
+def _interrupt_on_termination():
+    """POSIX: turn SIGTERM/SIGHUP into KeyboardInterrupt while a provider runs.
+
+    The child is in its own session (start_new_session), so closing the terminal or a plain
+    `kill` would end PlumbCode and leave the agent editing the repo unsupervised. As an
+    interrupt, the normal path kills the child's process group and records the run.
+    Windows needs none of this: the Job Object kills the tree when PlumbCode exits.
+    Returns a function that restores the previous handlers.
+    """
+    if os.name == "nt":
+        return lambda: None
+
+    def _raise(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = {}
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            previous[sig] = signal.signal(sig, _raise)
+        except ValueError:  # not the main thread
+            break
+
+    def restore() -> None:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+    return restore
+
+
 def run_subprocess(
     command: list[str],
     cwd: Path,
     stdin_text: str | None = None,
-    timeout_seconds: int = 300,
+    timeout_seconds: int | None = 300,
     env: dict[str, str] | None = None,
+    drop_env: set[str] | None = None,
 ) -> SubprocessOutcome:
     """Run a provider subprocess safely with UTF-8 I/O, process-tree timeout, and interrupt capture."""
     start = time.monotonic()
@@ -169,6 +209,8 @@ def run_subprocess(
     merged_env.setdefault("PYTHONIOENCODING", "utf-8")
     if env:
         merged_env.update(env)
+    for name in drop_env or ():
+        merged_env.pop(name, None)
 
     resolved = resolve_executable(command[0], cwd) if command else None
     if resolved is None:
@@ -180,6 +222,20 @@ def run_subprocess(
             duration_seconds=round(time.monotonic() - start, 3),
         )
     resolved_command = [resolved, *command[1:]]
+    if os.name == "nt" and resolved.lower().endswith((".cmd", ".bat")):
+        # A .cmd/.bat shim runs through cmd.exe, which re-parses the command line and ignores
+        # list2cmdline's \" escaping: `&`, `|`, `%`... in an argument could run other commands.
+        bad = next((a for a in command[1:] if any(c in a for c in _CMD_METACHARS)), None)
+        if bad is not None:
+            return SubprocessOutcome(
+                command=list(command),
+                exit_code=126,
+                stderr=(
+                    f"Refusing to pass an argument with cmd.exe metacharacters to {os.path.basename(resolved)} "
+                    f"(a .cmd/.bat shim runs through cmd.exe): {bad[:80]!r}"
+                ),
+                duration_seconds=round(time.monotonic() - start, 3),
+            )
 
     popen_kwargs: dict = {
         "cwd": str(cwd),
@@ -215,6 +271,7 @@ def run_subprocess(
 
     job = _job_for(proc)
     kill_job = True
+    restore = _interrupt_on_termination()
     try:
         stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_seconds)
         kill_job = False
@@ -254,4 +311,5 @@ def run_subprocess(
             duration_seconds=round(time.monotonic() - start, 3),
         )
     finally:
+        restore()
         _release_job(job, kill=kill_job)

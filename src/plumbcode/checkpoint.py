@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -14,6 +15,7 @@ from .models import (
     PlanStep,
     WorkspaceSnapshot,
 )
+from .ui import _short_command
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"),
@@ -29,6 +31,9 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),  # Hugging Face
     re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}"),  # GitLab
     re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),  # Google OAuth access token
+    # OPENAI_KEY=..., SERVICE_KEY: ... (an upper-case env-style name ending in _KEY)
+    re.compile(r"\b([A-Z][A-Z0-9_]*_KEY[\"']?\s*[:=]\s*[\"']?)[^\s\"',;]{8,}"),
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{16,}"),
     re.compile(r"(?i)(Authorization[\"']?\s*[:=]\s*[\"']?Basic\s+)[A-Za-z0-9+/=_-]{8,}"),
     # user:password@host in URLs
@@ -80,6 +85,87 @@ def redact_secrets(text: str) -> str:
         else:
             cleaned = pattern.sub("[REDACTED]", cleaned)
     return _ASSIGNMENT_RE.sub(_redact_assignment, cleaned)
+
+
+# Session ids name files and appear on a provider's command line, and they are read back from
+# files in the repo (latest.txt, checkpoint JSON), so only a plain, short charset is accepted.
+_SESSION_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.+-]{0,63}")
+
+
+def validate_session_id(session_id: object) -> str:
+    """Return the id if it is safe to use as a file name and on argv, else raise ValueError."""
+    if not isinstance(session_id, str) or not _SESSION_ID_RE.fullmatch(session_id) or ".." in session_id:
+        raise ValueError(
+            f"Invalid session id {str(session_id)[:80]!r}: use 1-64 letters, digits, '_', '.', '+', '-'. "
+            "If .plumbcode/latest.txt or a checkpoint was edited, pick a session with `plumbcode history`."
+        )
+    return session_id
+
+
+def refuse_redirect(path: Path, workspace_dir: Path) -> Path:
+    """Raise ValueError if `path` (inside the workspace) is, or sits under, a link that leads elsewhere.
+
+    A cloned repo can commit `.plumbcode`, `.plumbcode/checkpoints` or a file such as
+    `.plumbcode/handover_brief.md` as a symlink (or, on Windows, a junction); writing through it
+    would overwrite a file outside the checkout.
+    """
+    expected = os.path.join(os.path.realpath(workspace_dir), os.path.relpath(path, workspace_dir))
+    actual = os.path.realpath(path)
+    if os.path.islink(path) or os.path.normcase(actual) != os.path.normcase(expected):
+        raise ValueError(
+            f"{path} is a link (to {actual}); PlumbCode will not write through it. "
+            "Remove it, or work in a checkout you trust."
+        )
+    return Path(path)
+
+
+def ensure_state_dir(workspace_dir: Path) -> Path:
+    """Create `.plumbcode/` with a `.gitignore` of `*`, so state, diffs and output are never committed."""
+    state_dir = Path(workspace_dir) / ".plumbcode"
+    if os.path.islink(state_dir):
+        refuse_redirect(state_dir, workspace_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    refuse_redirect(state_dir, workspace_dir)
+    ignore = state_dir / ".gitignore"
+    if not os.path.lexists(ignore):
+        ignore.write_text("# Created by PlumbCode: keep session state out of Git.\n*\n", encoding="utf-8")
+    return state_dir
+
+
+class WorkspaceBusyError(RuntimeError):
+    """Another PlumbCode run holds this workspace."""
+
+
+@contextlib.contextmanager
+def workspace_lock(workspace_dir: Path):
+    """Exclusive per-workspace run lock. The OS drops it when the process dies, so it never goes stale."""
+    path = refuse_redirect(ensure_state_dir(workspace_dir) / "run.lock", workspace_dir)
+    handle = open(path, "a+b")
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise WorkspaceBusyError(
+            f"Another `plumbcode run` is already running in {workspace_dir}; wait for it to finish."
+        ) from None
+    try:
+        yield
+    finally:
+        try:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        handle.close()
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -135,12 +221,19 @@ class CheckpointStore:
 
     def __init__(self, workspace_dir: Path) -> None:
         self.workspace_dir = Path(workspace_dir)
-        self.checkpoint_dir = self.workspace_dir / ".plumbcode" / "checkpoints"
+        self.checkpoint_dir = ensure_state_dir(self.workspace_dir) / "checkpoints"
         self.latest_file = self.workspace_dir / ".plumbcode" / "latest.txt"
+        if os.path.islink(self.checkpoint_dir):
+            refuse_redirect(self.checkpoint_dir, self.workspace_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        refuse_redirect(self.checkpoint_dir, self.workspace_dir)
 
     def _path_for(self, session_id: str) -> Path:
-        return self.checkpoint_dir / f"{session_id}.json"
+        path = self.checkpoint_dir / f"{validate_session_id(session_id)}.json"
+        # Belt and braces: the charset already excludes separators.
+        if path.resolve().parent != self.checkpoint_dir.resolve():
+            raise ValueError(f"Invalid session id {session_id!r}")
+        return path
 
     def create(
         self,
@@ -212,6 +305,13 @@ class CheckpointStore:
                 "Pick another session with `plumbcode history` and `plumbcode resume --session ID`."
             ) from exc
 
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} does not contain a checkpoint object.")
+        if data.get("session_id") != session_id:
+            raise ValueError(
+                f"{path} names session {str(data.get('session_id'))[:80]!r}, not {session_id!r}; "
+                "the file was edited. Pick another session with `plumbcode history`."
+            )
         return Checkpoint.from_dict(data)
 
     def _read_latest(self) -> str | None:
@@ -239,7 +339,7 @@ class CheckpointStore:
         """Refresh the workspace snapshot from disk."""
         from .git_utils import capture_workspace_snapshot
 
-        snapshot = capture_workspace_snapshot(self.workspace_dir)
+        snapshot = capture_workspace_snapshot(self.workspace_dir, base=checkpoint.base_commit)
         snapshot.captured_at = datetime.datetime.now(
             datetime.timezone.utc
         ).isoformat()
@@ -336,11 +436,18 @@ class CheckpointStore:
                 lines.append(f"  - {f}")
         else:
             lines.append("Untracked files: (none)")
+        if workspace.commits_since_base:
+            lines.append(f"Commits since the session started ({checkpoint.base_commit[:12]}):")
+            for commit in workspace.commits_since_base:
+                lines.append(f"  - {commit}")
+        against = (
+            f"the session's base commit {checkpoint.base_commit[:12]}" if checkpoint.base_commit else "HEAD"
+        )
         if workspace.diff_stat:
-            lines.append("Diff stat:")
+            lines.append(f"Diff stat (against {against}; staged, unstaged and committed):")
             lines.append(workspace.diff_stat)
         if workspace.diff_excerpt:
-            lines.append("Uncommitted diff (secret files excluded, long diffs truncated):")
+            lines.append(f"Diff against {against} (secret files excluded, long diffs truncated):")
             lines.append("```diff")
             lines.append(workspace.diff_excerpt)
             lines.append("```")
@@ -351,13 +458,14 @@ class CheckpointStore:
                 flag = ""
                 if outcome.status in ("interrupted", "unknown"):
                     flag = " ⚠️ verify before retrying"
-                lines.append(f"- `{outcome.command}` → {outcome.status}{flag}")
+                # Same short form as the timeline: no absolute interpreter path (user name) in the brief.
+                lines.append(f"- `{_short_command(outcome.command)}` → {outcome.status}{flag}")
                 if outcome.summary:
                     lines.append(f"  Summary: {outcome.summary}")
-                if outcome.stdout_tail:
-                    lines.append(f"  stdout: {outcome.stdout_tail}")
-                if outcome.stderr_tail:
-                    lines.append(f"  stderr: {outcome.stderr_tail}")
+                for label, tail in (("stdout", outcome.stdout_tail), ("stderr", outcome.stderr_tail)):
+                    if tail.strip():
+                        lines.append(f"  {label}:")
+                        lines.extend(f"    {ln}" for ln in tail.strip("\n").splitlines())
         else:
             lines.append("(none)")
         lines.append("")

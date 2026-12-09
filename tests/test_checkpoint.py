@@ -299,6 +299,29 @@ class TestCheckpointStoreRenderHandoverBrief:
             assert "interrupted" in brief.lower()
             assert "verification" in brief.lower()
 
+    def test_evidence_hides_interpreter_path_and_indents_output(self, tmp_path: Path):
+        store = CheckpointStore(tmp_path)
+        ckpt = store.create(goal="g", plan_steps=["s1"])
+        ckpt.command_outcomes.append(
+            CommandOutcome(
+                command=r'"C:\Users\someone\venv\Scripts\python.exe" -m unittest -q',
+                exit_code=1,
+                status="failed",
+                stderr_tail="Traceback (most recent call last):\nAssertionError: 1 != 2\n",
+            )
+        )
+        brief = store.render_handover_brief(ckpt)
+        assert "- `python.exe -m unittest -q` → failed" in brief
+        assert "someone" not in brief
+        assert "  stderr:\n    Traceback (most recent call last):\n    AssertionError: 1 != 2" in brief
+
+    def test_verify_tail_starts_on_a_whole_line(self):
+        from plumbcode.engine import _tail
+
+        assert _tail("short") == "short"
+        assert _tail("x" * 600 + "\nlast line\n") == "last line\n"
+        assert _tail("y" * 600) == "y" * 500
+
 
 class TestCheckpointStoreRefreshWorkspace:
     def test_refresh_workspace_in_git_repo(self):

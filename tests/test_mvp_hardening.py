@@ -271,7 +271,7 @@ def test_unverified_completion_is_labelled(tmp_path: Path):
     engine, _ = _engine(tmp_path, {"a": done})
     cp = engine.start_session(goal="g", plan_steps=["s"])
     final, _ = engine.run_with_handover(cp, engine.router.get_adapters())
-    assert final.status == "completed" and final.verified is False
+    assert final.status == "unverified" and final.verified is False
     assert "exit code only" in final.command_outcomes[-1].summary
 
 
@@ -375,14 +375,17 @@ def test_resume_refuses_an_ineligible_provider_instead_of_swapping_it(tmp_path: 
     main(base + ["start", "--goal", "g"])
     main(base + ["config", "--cooldown", "codex", "600"])
     capsys.readouterr()
-    assert main(base + ["resume", "--provider", "codex"]) == 1
+    assert main(base + ["resume", "--provider", "codex"]) == 2
     err = capsys.readouterr().err
     assert "not eligible" in err and "cooling down" in err
     assert CheckpointStore(tmp_path).load().active_provider == "claude-code"
 
     assert main(base + ["config", "--clear-cooldown", "codex"]) == 0
+    capsys.readouterr()
     assert main(base + ["resume", "--provider", "codex"]) == 0
-    assert CheckpointStore(tmp_path).load().active_provider == "codex"
+    assert "Would continue with provider codex" in capsys.readouterr().out
+    # Without --run, resume only shows the brief; the saved session is untouched (PC-19).
+    assert CheckpointStore(tmp_path).load().active_provider == "claude-code"
 
 
 def test_config_verify_command_round_trips(tmp_path: Path):
@@ -434,7 +437,7 @@ def test_missing_session_error_goes_to_stderr_with_next_step(tmp_path: Path, cap
     base = _ws(tmp_path)
     capsys.readouterr()
     for command in (["status"], ["timeline"], ["handover"], ["run"]):
-        assert main(base + command) == 1
+        assert main(base + command) == 2
         captured = capsys.readouterr()
         assert "plumbcode start --goal" in captured.err and "Traceback" not in captured.err
 
