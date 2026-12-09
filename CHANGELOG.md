@@ -11,7 +11,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Upgrade notes (breaking)
 
-- Exit codes follow the table shared by all Plumb apps (README, "Exit codes"). A missing session or checkpoint (`status`, `timeline`, `handover`, `run`, `checkpoint`, `resume`) and a workspace that is busy now exit `2` (were `1`). `1` still means the session did not complete or is unverified.
+- Exit codes follow the suite table (README, "Exit codes"): 0 ok, 1 negative result, 2 usage/config/input, 3 runtime/environment, 130 interrupted. A missing session or checkpoint exits `2` (was `1`); `init` over an existing config and a closed stdin at a prompt exit `2`. A busy workspace, no installed provider CLI, a provider network failure, I/O and internal errors exit `3`. Ctrl-C while a provider runs exits `130` (was `1`). `handover` and `start` that leave the session paused exit `1` (were `0`). Unexpected errors print one line; `--debug` or `PLUMB_DEBUG=1` shows the traceback.
 
 ### Added
 

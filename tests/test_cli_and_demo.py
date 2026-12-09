@@ -605,7 +605,7 @@ class TestWizard:
     def test_init_wizard_respects_existing_config(self, git_workspace: Path):
         main(["--workspace", str(git_workspace), "init"])
         args = ["--workspace", str(git_workspace), "init", "--wizard"]
-        assert main(args + ["--non-interactive"]) == 1
+        assert main(args + ["--non-interactive"]) == 2
         assert main(args + ["--non-interactive", "--force"]) == 0
 
     def test_init_wizard_rejects_conflicting_flags(self, git_workspace: Path):
@@ -622,8 +622,8 @@ class TestWizard:
             ["--workspace", str(git_workspace), "wizard"]
             + ["--plumbcenter-file", str(git_workspace / "none.json")]
         )
-        assert rc == 1
-        assert "cancelled" in capsys.readouterr().out
+        assert rc == 2
+        assert "no answer on standard input" in capsys.readouterr().err
         assert not (git_workspace / ".plumbcode" / "config.json").exists()
 
 

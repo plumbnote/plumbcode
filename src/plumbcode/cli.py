@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
 from plumbcode.checkpoint import WorkspaceBusyError
-from plumbcode.engine import SessionEngine
+from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
 from plumbcode.git_utils import is_git_repo
 from plumbcode.ledger import LedgerStore
 from plumbcode.models import RECORD_STATUSES, CommandOutcome, ProjectConfig
@@ -33,11 +35,31 @@ from plumbcode.ui import (
 from plumbcode.wizard import run_init_wizard
 
 
+# Exit codes shared by the Plumb apps (README, "Exit codes").
+EXIT_OK = 0
+EXIT_NEGATIVE = 1  # ran fine; the session did not complete, was unverified, or a check failed
+EXIT_USAGE = 2  # bad flags, bad or untrusted config, missing session, corrupt state
+EXIT_RUNTIME = 3  # provider CLI or git missing, I/O error, busy workspace, internal error
+EXIT_INTERRUPTED = 130
+
+
+def _session_exit_code(checkpoint, event_log: list[dict]) -> int:
+    """Exit code for a finished `run` / `resume --run`."""
+    if checkpoint.status == "completed":
+        return EXIT_OK
+    if any(e.get("summary") == "Provider execution interrupted" for e in event_log):
+        return EXIT_INTERRUPTED  # Ctrl+C reached the provider; the runner recorded it and returned
+    reason = checkpoint.pause_reason or ""
+    if reason == ALL_UNAVAILABLE or reason.startswith("Network problem"):
+        return EXIT_RUNTIME
+    return EXIT_NEGATIVE
+
+
 def _workspace(value: str) -> Path:
     return Path(value).resolve()
 
 
-def _fail(message: object, code: int = 1) -> int:
+def _fail(message: object, code: int = EXIT_USAGE) -> int:
     """Print an actionable error to stderr and return the exit code."""
     text = str(message)
     if "No checkpoint sessions found" in text:
@@ -150,10 +172,9 @@ def _cmd_wizard(args: argparse.Namespace) -> int:
             non_interactive=args.non_interactive,
             use_color=_use_color(args),
         )
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         print()
-        print("Setup cancelled; configuration not saved (try --non-interactive).")
-        return 1
+        return _fail("no answer on standard input; configuration not saved (try --non-interactive).")
     return 0
 
 
@@ -284,7 +305,8 @@ def _cmd_start(args: argparse.Namespace) -> int:
         print(f"Active provider: {checkpoint.active_provider}")
     if checkpoint.pause_reason:
         print(f"Paused: {checkpoint.pause_reason}")
-    return 0
+        return EXIT_NEGATIVE
+    return EXIT_OK
 
 
 def _cmd_checkpoint(args: argparse.Namespace) -> int:
@@ -462,9 +484,9 @@ def _cmd_handover(args: argparse.Namespace) -> int:
     )
     if provider:
         print(f"Handed over to {provider.name}")
-    else:
-        print(f"Session paused: {checkpoint.pause_reason}")
-    return 0
+        return EXIT_OK
+    print(f"Session paused: {checkpoint.pause_reason}")
+    return EXIT_NEGATIVE
 
 
 def _pick_session_interactive(store: CheckpointStore, use_color: bool) -> tuple[bool, str | None]:
@@ -482,14 +504,14 @@ def _pick_session_interactive(store: CheckpointStore, use_color: bool) -> tuple[
         return True, sessions[-1].session_id
     if choice.lower() in ("q", "quit", "exit"):
         print("Interactive resume cancelled.")
-        return False, None
+        return False, ""
     try:
         index = int(choice)
         if 1 <= index <= len(sessions):
             return True, sessions[index - 1].session_id
     except ValueError:
         pass
-    print(f"Invalid session selection: {choice!r} (expected 1-{len(sessions)} or 'q').")
+    _fail(f"invalid session selection: {choice!r} (expected 1-{len(sessions)} or 'q').")
     return False, None
 
 
@@ -506,19 +528,20 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             if not session_id:
                 ok, session_id = _pick_session_interactive(engine.store, use_color=use_color)
                 if not ok:
-                    return 1
+                    # "" = the user cancelled with q; None = an invalid answer (already reported).
+                    return EXIT_NEGATIVE if session_id == "" else EXIT_USAGE
             if not provider_override:
                 statuses = router.list_statuses()
                 print(render_providers_table(statuses, local_only=router.config.local_only, use_color=use_color))
                 entered = input("Provider override (Enter to keep/auto-select, q to cancel): ").strip()
                 if entered.lower() in ("q", "quit", "exit"):
                     print("Interactive resume cancelled.")
-                    return 1
+                    return EXIT_NEGATIVE
                 if entered:
                     provider_override = entered
-        except (EOFError, KeyboardInterrupt):
-            print("\nInteractive resume cancelled.")
-            return 1
+        except EOFError:
+            print()
+            return _fail("no answer on standard input; nothing was resumed.")
 
     if provider_override and provider_override not in router.config.providers:
         return _unknown_provider(provider_override, router.config)
@@ -568,19 +591,19 @@ def _cmd_resume(args: argparse.Namespace) -> int:
                 if getattr(args, "stream", False)
                 else None
             )
-            final_cp, _ = engine.run_with_handover(
+            final_cp, event_log = engine.run_with_handover(
                 checkpoint,
                 router.get_adapters(),
                 max_handovers=getattr(args, "max_handovers", 4),
                 on_event=on_event,
             )
             print(render_handover_timeline(final_cp, use_color=use_color))
-            return 0 if final_cp.status == "completed" else 1
+            return _session_exit_code(final_cp, event_log)
         print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
         print(clean_multiline(brief))
     else:
         print(f"Session remains paused: {checkpoint.pause_reason}")
-    return 0 if provider else 1
+    return EXIT_OK if provider else EXIT_NEGATIVE
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -622,7 +645,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
     else:
         print(render_handover_timeline(final_cp, use_color=use_color))
-    return 0 if final_cp.status == "completed" else 1
+    return _session_exit_code(final_cp, event_log)
 
 
 def _cmd_demo(args: argparse.Namespace) -> int:
@@ -721,7 +744,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
             "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified), "
-            "2 could not do it (bad input, no session, busy workspace, corrupt state), 130 interrupted."
+            "2 bad input, config or untrusted config, no session, corrupt state; "
+            "3 provider CLI/git missing, I/O error, busy workspace; 130 interrupted."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -740,11 +764,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable ANSI color output",
     )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show the traceback when PlumbCode fails (or set PLUMB_DEBUG=1)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     # The global flags also work after the subcommand (`plumbcode status --workspace X`).
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workspace", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     common.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    common.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     def add(*a, **k):
         return sub.add_parser(*a, parents=[common], **k)
@@ -909,6 +939,10 @@ def _tolerate_unencodable_output() -> None:
             reconfigure(errors="replace")
 
 
+def _debug_enabled(args: argparse.Namespace) -> bool:
+    return bool(getattr(args, "debug", False)) or os.environ.get("PLUMB_DEBUG", "") not in ("", "0")
+
+
 def main(argv: list[str] | None = None) -> int:
     _tolerate_unencodable_output()
     parser = build_parser()
@@ -917,9 +951,17 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args))
     except KeyboardInterrupt:
         print("\nInterrupted. Checkpoints are written atomically; continue with `plumbcode resume`.", file=sys.stderr)
-        return 130
-    except (FileNotFoundError, WorkspaceBusyError) as exc:
-        return _fail(exc, code=2)
-    except ValueError as exc:
-        # Corrupt .plumbcode JSON: the message names the file and how to recover.
-        return _fail(exc, code=2)
+        return EXIT_INTERRUPTED
+    except Exception as exc:
+        if _debug_enabled(args):
+            traceback.print_exc()
+        if isinstance(exc, WorkspaceBusyError):
+            return _fail(exc, EXIT_RUNTIME)
+        if isinstance(exc, (FileNotFoundError, ValueError)):
+            # A missing session, or corrupt .plumbcode JSON: the message names the file and how to recover.
+            return _fail(exc, EXIT_USAGE)
+        if isinstance(exc, OSError):
+            return _fail(f"{exc} (re-run with --debug for details)", EXIT_RUNTIME)
+        return _fail(
+            f"internal error: {type(exc).__name__}: {exc} (re-run with --debug and report it)", EXIT_RUNTIME
+        )
