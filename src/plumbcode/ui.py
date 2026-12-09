@@ -399,7 +399,9 @@ def render_streaming_event(event: dict, use_color: bool = False) -> str:
 
 def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Render a full interactive handover replay summary for ``plumbcode resume --replay``."""
-    heading = lambda text: _style(text, _BOLD, _CYAN, use_color=use_color)
+    def heading(text: str) -> str:
+        return _style(text, _BOLD, _CYAN, use_color=use_color)
+
     lines = [
         heading("Handover replay"),
         f"Session:  {_clean(checkpoint.session_id)}",

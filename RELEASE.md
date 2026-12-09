@@ -25,7 +25,7 @@ Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
   .venv-smoke/Scripts/plumbcode --version
   .venv-smoke/Scripts/plumbcode demo --json
   ```
-- [ ] Confirm `pyproject.toml` version matches `plumbcode.__version__`.
+- [ ] Set the version in `src/plumbcode/__init__.py` (`pyproject.toml` reads it from there).
 - [ ] Confirm zero third-party runtime dependencies are required.
 
 ## 3. Documentation & Privacy Scrub
