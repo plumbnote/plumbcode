@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -177,8 +178,22 @@ class Checkpoint(_Serializable):
             created_at=data.get("created_at", ""),
             updated_at=data.get("updated_at", ""),
             verified=bool(data.get("verified", False)),
-            base_commit=str(data.get("base_commit") or ""),
+            base_commit=_commit_id(data.get("base_commit")),
         )
+
+
+def _commit_id(value: Any) -> str:
+    # The value is passed to git as a revision: accept only a full commit id (SHA-1 or SHA-256).
+    text = value if isinstance(value, str) else ""
+    return text if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", text) else ""
+
+
+def _model(data: dict, where: str) -> str | None:
+    model = _field(data, "model", str, None, where)
+    if model is not None and model.startswith("-"):
+        # It is passed on argv (`ollama run MODEL`): a leading dash would become a CLI option.
+        raise ValueError(f"{where}: 'model' must not start with '-', got {model[:80]!r}")
+    return model
 
 
 @dataclass
@@ -203,7 +218,7 @@ class ProviderConfig(_Serializable):
             enabled=_field(data, "enabled", bool, True, where),
             cooldown_seconds=_field(data, "cooldown_seconds", int, 900, where),
             command=_field(data, "command", str, "", where),
-            model=_field(data, "model", str, None, where),
+            model=_model(data, where),
             capabilities=_field(data, "capabilities", list, ["code", "edit", "test"], where),
             timeout_seconds=_field(data, "timeout_seconds", int, DEFAULT_TIMEOUT_SECONDS, where),
             extra_args=_field(data, "extra_args", list, [], where),

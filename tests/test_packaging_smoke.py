@@ -23,7 +23,9 @@ def _load_pyproject_metadata(path: Path) -> dict[str, str]:
         project = data["project"]
         return {
             "name": project["name"],
-            "version": project["version"],
+            "version_attr": data["tool"]["setuptools"]["dynamic"]["version"]["attr"]
+            if "version" in project.get("dynamic", [])
+            else "",
             "script": project["scripts"]["plumbcode"],
             "has_dependencies": "yes" if project.get("dependencies") else "no",
         }
@@ -37,7 +39,7 @@ def _load_pyproject_metadata(path: Path) -> dict[str, str]:
     has_deps = bool(re.search(r"^\s*dependencies\s*=\s*\[.+\]", text, re.MULTILINE))
     return {
         "name": _extract(r'^\s*name\s*=\s*"([^"]+)"'),
-        "version": _extract(r'^\s*version\s*=\s*"([^"]+)"'),
+        "version_attr": _extract(r'^\s*version\s*=\s*\{\s*attr\s*=\s*"([^"]+)"'),
         "script": _extract(r'^\s*plumbcode\s*=\s*"([^"]+)"'),
         "has_dependencies": "yes" if has_deps else "no",
     }
@@ -47,7 +49,9 @@ class TestPackagingAndInstallSmoke:
     def test_pyproject_metadata_matches_runtime_version(self):
         meta = _load_pyproject_metadata(REPO_ROOT / "pyproject.toml")
         assert meta["name"] == "plumbcode"
-        assert meta["version"] == __version__ == "1.2.0"
+        # The version has one source, plumbcode.__version__; pyproject.toml reads it from there.
+        assert meta["version_attr"] == "plumbcode.__version__"
+        assert __version__ == "1.2.0"
         assert meta["script"] == "plumbcode.cli:main"
         assert meta["has_dependencies"] == "no"
 

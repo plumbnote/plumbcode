@@ -34,7 +34,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 - "Local only" is decided by the adapter (and, for Ollama, a loopback host and a non-cloud model), not by a config flag.
 - Read-only commands (`status`, `doctor`, `history`, `resume` without `--run`...) never run `git init`; only `start` does. `resume` without `--run` changes nothing.
 - Each provider runs without other vendors' API keys in its environment.
-- CI runs Python 3.10 to 3.13 on Ubuntu and Windows and 3.12 on macOS; release notes come from this file and releases carry `SHA256SUMS`.
+- CI runs Python 3.10 to 3.13 on Ubuntu and Windows and 3.12 on macOS, plus Ruff; GitHub Actions are pinned by commit SHA; release notes come from this file and releases carry `SHA256SUMS`. The package version is read from `plumbcode.__version__` only.
 - `plumbcode demo` runs its two simulated providers as real subprocesses through the same adapter pipeline as a provider CLI. They are named `simulated-*` everywhere, the second one refuses to act without the handed-over evidence, and the pass/fail evidence comes from PlumbCode's own test runs.
 - Project status is stated as beta; the PyPI classifier is `4 - Beta`.
 - Errors go to stderr with a next step. Exit codes: 0, 1 (not completed or not found), 2 (bad input or corrupt state), 130 (Ctrl+C).
@@ -45,6 +45,9 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 - PlumbCenter keys are found under the contract names: keyring account `<id>` and DPAPI file `secrets/<id>.bin`, with the older `provider.<id>` and `.dpapi` names still read.
 - Session ids are validated, so `--session ../../x` can no longer write outside `.plumbcode/`.
+- Security: a checkout could commit `.plumbcode`, `.plumbcode/checkpoints`, `handover_brief.md` or `ledger.jsonl` as a symlink (or a Windows junction), and PlumbCode wrote through it to a file outside the repository. Such links are now refused (exit 2) or replaced, never followed.
+- Security: a provider that edited its own checkpoint file during a run could set `verified`, `status`, `base_commit` or `active_provider`. Those fields are now kept from PlumbCode's own copy; ticked plan steps, decisions and recorded evidence are still taken from the file. `base_commit` read from disk must be a full commit id.
+- Security: an Ollama `model` starting with `-` is rejected (it would become a CLI option), a `model` with a `/` (pulled from a registry) needs trust like `command`, and the model is part of the trust fingerprint. An `ollama` entry whose `command` is another CLI no longer counts as local.
 - On Windows, arguments with cmd.exe metacharacters are refused for `.cmd`/`.bat` provider shims instead of being re-parsed by cmd.exe.
 - Config and state files with wrong types are rejected with the file name instead of crashing later.
 - Security: a program planted in the checkout (`claude.bat`, `git.exe`) could be executed by `doctor`, `run`, hooks and `verify_command` on Windows. Bare command names, `git` included, are now resolved on `PATH` only.

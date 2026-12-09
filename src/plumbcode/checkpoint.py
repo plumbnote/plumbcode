@@ -102,12 +102,32 @@ def validate_session_id(session_id: object) -> str:
     return session_id
 
 
+def refuse_redirect(path: Path, workspace_dir: Path) -> Path:
+    """Raise ValueError if `path` (inside the workspace) is, or sits under, a link that leads elsewhere.
+
+    A cloned repo can commit `.plumbcode`, `.plumbcode/checkpoints` or a file such as
+    `.plumbcode/handover_brief.md` as a symlink (or, on Windows, a junction); writing through it
+    would overwrite a file outside the checkout.
+    """
+    expected = os.path.join(os.path.realpath(workspace_dir), os.path.relpath(path, workspace_dir))
+    actual = os.path.realpath(path)
+    if os.path.islink(path) or os.path.normcase(actual) != os.path.normcase(expected):
+        raise ValueError(
+            f"{path} is a link (to {actual}); PlumbCode will not write through it. "
+            "Remove it, or work in a checkout you trust."
+        )
+    return Path(path)
+
+
 def ensure_state_dir(workspace_dir: Path) -> Path:
     """Create `.plumbcode/` with a `.gitignore` of `*`, so state, diffs and output are never committed."""
     state_dir = Path(workspace_dir) / ".plumbcode"
+    if os.path.islink(state_dir):
+        refuse_redirect(state_dir, workspace_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
+    refuse_redirect(state_dir, workspace_dir)
     ignore = state_dir / ".gitignore"
-    if not ignore.exists():
+    if not os.path.lexists(ignore):
         ignore.write_text("# Created by PlumbCode: keep session state out of Git.\n*\n", encoding="utf-8")
     return state_dir
 
@@ -119,7 +139,7 @@ class WorkspaceBusyError(RuntimeError):
 @contextlib.contextmanager
 def workspace_lock(workspace_dir: Path):
     """Exclusive per-workspace run lock. The OS drops it when the process dies, so it never goes stale."""
-    path = ensure_state_dir(workspace_dir) / "run.lock"
+    path = refuse_redirect(ensure_state_dir(workspace_dir) / "run.lock", workspace_dir)
     handle = open(path, "a+b")
     try:
         handle.seek(0)
@@ -203,7 +223,10 @@ class CheckpointStore:
         self.workspace_dir = Path(workspace_dir)
         self.checkpoint_dir = ensure_state_dir(self.workspace_dir) / "checkpoints"
         self.latest_file = self.workspace_dir / ".plumbcode" / "latest.txt"
+        if os.path.islink(self.checkpoint_dir):
+            refuse_redirect(self.checkpoint_dir, self.workspace_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        refuse_redirect(self.checkpoint_dir, self.workspace_dir)
 
     def _path_for(self, session_id: str) -> Path:
         path = self.checkpoint_dir / f"{validate_session_id(session_id)}.json"

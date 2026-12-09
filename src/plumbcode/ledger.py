@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plumbcode.checkpoint import ensure_state_dir, redact_secrets
+from plumbcode.checkpoint import ensure_state_dir, redact_secrets, refuse_redirect
 
 
 def _md_cell(text: str) -> str:
@@ -74,6 +74,7 @@ class LedgerStore:
             entry.timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         entry.reason = redact_secrets(entry.reason)
         ensure_state_dir(self.workspace_dir)
+        refuse_redirect(self.ledger_path, self.workspace_dir)
         line = json.dumps(entry.to_dict(), ensure_ascii=False)
         with open(self.ledger_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")

@@ -299,9 +299,9 @@ class ProviderAdapter:
     def execute(self, checkpoint: Checkpoint, workspace_dir: Path) -> ProviderResult:
         """Execute the provider CLI subprocess with the checkpoint handover prompt."""
         prompt = self.build_handover_prompt(checkpoint, workspace_dir)
-        brief_path = Path(workspace_dir) / ".plumbcode" / "handover_brief.md"
-        ensure_state_dir(workspace_dir)
-        brief_path.write_text(prompt, encoding="utf-8")
+        brief_path = ensure_state_dir(workspace_dir) / "handover_brief.md"
+        # The atomic rename replaces a planted symlink instead of writing through it.
+        atomic_write_text(brief_path, prompt)
         # Pass a single-line instruction on argv (safe for Windows .cmd shims)
         # and deliver the full multiline handover brief via stdin + brief file.
         single_line_arg = (
@@ -383,7 +383,9 @@ class OllamaAdapter(ProviderAdapter):
         host = urllib.parse.urlsplit(self._server_url()).hostname or ""
         loopback = host == "localhost" or host == "::1" or host.startswith("127.")
         # Cloud models are tagged `:cloud` or `...-cloud` (e.g. `gpt-oss:120b-cloud`) and run on ollama.com.
-        return loopback and not self.model_name.lower().endswith(("-cloud", ":cloud"))
+        # A `command` pointing at another CLI (say `claude`) does not make it local.
+        ollama_cli = os.path.splitext(os.path.basename(self.command_name))[0].lower() == "ollama"
+        return ollama_cli and loopback and not self.model_name.lower().endswith(("-cloud", ":cloud"))
 
     @property
     def model_name(self) -> str:

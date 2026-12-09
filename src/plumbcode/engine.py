@@ -14,6 +14,8 @@ from plumbcode.runner import SubprocessOutcome, run_subprocess
 
 
 VERIFY_TIMEOUT_SECONDS = 600
+# Checkpoint fields only the engine sets; never taken from a file a provider may have edited.
+_ENGINE_OWNED_FIELDS = ("status", "verified", "pause_reason", "active_provider", "base_commit", "handover_history")
 
 
 def _tail(text: str, limit: int = 500) -> str:
@@ -478,7 +480,12 @@ class SessionEngine:
             result: ProviderResult = adapter.execute(checkpoint, self.workspace_dir)
             try:
                 # The provider may have recorded progress through `plumbcode checkpoint`; keep it.
+                # The session's own state is PlumbCode's: an agent that edits the checkpoint file
+                # must not mark itself completed/verified or move the diff base.
+                before = checkpoint
                 checkpoint = self.store.load(checkpoint.session_id)
+                for name in _ENGINE_OWNED_FIELDS:
+                    setattr(checkpoint, name, getattr(before, name))
             except (FileNotFoundError, ValueError):
                 pass
             self._apply_provider_result(checkpoint, result)

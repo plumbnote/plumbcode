@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from plumbcode.checkpoint import atomic_write_text
@@ -32,7 +33,7 @@ def executable_fields(config: ProjectConfig) -> dict:
     """Everything in the config that decides what PlumbCode executes."""
     return {
         "providers": {
-            name: {"command": cfg.command, "extra_args": list(cfg.extra_args)}
+            name: {"command": cfg.command, "extra_args": list(cfg.extra_args), "model": cfg.model}
             for name, cfg in sorted(config.providers.items())
         },
         "verify_command": config.verify_command,
@@ -41,12 +42,17 @@ def executable_fields(config: ProjectConfig) -> dict:
     }
 
 
+def _pulls_from_registry(model: str | None) -> bool:
+    # `ollama run host/ns/model` downloads and loads a model from that registry.
+    return bool(model and "/" in model)
+
+
 def needs_trust(config: ProjectConfig) -> bool:
     """False only when the config runs nothing beyond the built-in provider CLIs."""
     if config.verify_command.strip() or any(config.hooks.values()) or config.allow_auto_approve:
         return True
     for name, cfg in config.providers.items():
-        if cfg.extra_args:
+        if cfg.extra_args or _pulls_from_registry(cfg.model):
             return True
         if cfg.command and cfg.command != BUILTIN_COMMANDS.get(name):
             return True
@@ -102,7 +108,10 @@ def describe(config: ProjectConfig) -> str:
     lines = []
     for name, cfg in sorted(config.providers.items()):
         if cfg.extra_args or (cfg.command and cfg.command != BUILTIN_COMMANDS.get(name)):
-            lines.append(f"  provider {name}: {' '.join([cfg.command or '(default)', *cfg.extra_args])}")
+            lines.append(f"  provider {name}: {' '.join(map(str, [cfg.command or '(default)', *cfg.extra_args]))}")
+    for name, cfg in sorted(config.providers.items()):
+        if _pulls_from_registry(cfg.model):
+            lines.append(f"  provider {name} model: {cfg.model} (downloaded from that registry if missing)")
     if config.allow_auto_approve:
         lines.append("  allow_auto_approve: true (CLIs such as Kimi Code approve every tool call)")
     if config.verify_command.strip():
@@ -110,4 +119,13 @@ def describe(config: ProjectConfig) -> str:
     for hook, commands in sorted(config.hooks.items()):
         for cmd in commands:
             lines.append(f"  hook {hook}: {cmd}")
-    return "\n".join(lines)
+    return "\n".join(_visible(line) for line in lines)
+
+
+# C0/C1 controls (ANSI escapes, \r, newlines) and bidi/zero-width characters could hide or
+# reorder part of a command in the trust prompt; they are shown as escapes instead.
+_HIDING_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _visible(text: str) -> str:
+    return _HIDING_RE.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), text)
