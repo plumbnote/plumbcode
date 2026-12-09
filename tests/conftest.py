@@ -3,8 +3,11 @@
 A real provider run spends money and edits files. Two layers stop it:
 1. PATH is filtered so neither this process nor any child (`python -m plumbcode ...`) can
    find a provider CLI installed on the machine.
-2. `subprocess.Popen` raises if it is asked to start a provider program that lives outside
-   pytest's temp directory (fake CLIs written by tests live there and stay allowed).
+2. `subprocess.Popen` (which `subprocess.run`, `os.popen` and asyncio use), `os.system`,
+   `os.spawn*`, `os.exec*`, `os.posix_spawn*` and `os.startfile` raise if asked to start a
+   provider program that lives outside pytest's temp directory (fake CLIs written by tests
+   live there and stay allowed). After a shell or launcher (`sh -c`, `cmd /c`, `env`, `npx`)
+   or with `shell=True`, every word of the command line is checked.
 `doctor`'s `--version` probe is stubbed too (opt out with `@pytest.mark.allow_version_probe`),
 so results never depend on the machine.
 """
@@ -12,13 +15,25 @@ so results never depend on the machine.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
 import pytest
 
 PROVIDER_PROGRAMS = {"claude", "codex", "kimi", "opencode", "ollama", "gemini"}
-_SHELLS = {"cmd", "sh", "bash", "zsh", "powershell", "pwsh"}
+# Programs that run another program named in their arguments.
+_SHELLS = {"cmd", "sh", "bash", "zsh", "dash", "powershell", "pwsh", "env", "nohup", "npx", "xargs", "timeout", "start"}
+_OS_LAUNCHERS = (
+    "system", "startfile", "posix_spawn", "posix_spawnp",
+    "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
+    "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe",
+)
+
+
+def _words(text: str) -> list[str]:
+    # Split on whitespace and shell operators so `x;claude` or `a && claude` is seen too.
+    return [w for w in re.split(r"[\s;&|()<>`]+", text) if w]
 
 
 def _stem(prog: str) -> str:
@@ -62,21 +77,42 @@ def _block_real_provider_clis(monkeypatch, tmp_path_factory, request):
 
     real_init = subprocess.Popen.__init__
 
-    def guarded_init(self, args, *a, **kw):
-        if isinstance(args, (str, bytes, os.PathLike)):
-            tokens = os.fsdecode(args).split() if kw.get("shell") else [os.fsdecode(args)]
-        else:
-            tokens = [os.fsdecode(t) if isinstance(t, (bytes, os.PathLike)) else str(t) for t in args]
-        if tokens and _stem(tokens[0]) in _SHELLS:
-            checked = [w for t in tokens[1:] for w in t.split()]
+    def check(tokens: list[str], shell: bool = False, executable=None) -> None:
+        if shell or (tokens and _stem(tokens[0]) in _SHELLS):
+            checked = [w for t in tokens for w in _words(t)]
         else:
             checked = tokens[:1]
+        if executable is not None:
+            checked.append(os.fsdecode(executable))
         for prog in checked:
             if _is_real_provider(prog, allowed_root):
                 raise RuntimeError(f"test tried to launch a real provider CLI: {tokens!r}")
+
+    def as_tokens(args) -> list[str]:
+        if isinstance(args, (str, bytes, os.PathLike)):
+            return [os.fsdecode(args)]
+        return [os.fsdecode(t) if isinstance(t, (bytes, os.PathLike)) else str(t) for t in args]
+
+    def guarded_init(self, args, *a, **kw):
+        check(as_tokens(args), shell=bool(kw.get("shell")), executable=kw.get("executable"))
         return real_init(self, args, *a, **kw)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", guarded_init)
+
+    def guard_os(name: str) -> None:
+        real = getattr(os, name)
+
+        def guarded(*a, **kw):
+            # Flatten every string and argv list given (`spawnv(mode, path, argv)`, `system(cmd)`).
+            tokens = [t for x in a if isinstance(x, (str, bytes, os.PathLike, list, tuple)) for t in as_tokens(x)]
+            check(tokens, shell=True)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(os, name, guarded)
+
+    for name in _OS_LAUNCHERS:
+        if hasattr(os, name):
+            guard_os(name)
 
     if "allow_version_probe" not in request.keywords:
         import functools

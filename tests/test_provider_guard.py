@@ -51,3 +51,40 @@ def test_fake_cli_in_tmp_is_still_allowed(tmp_path):
         script.chmod(0o755)
     out = subprocess.run([str(script)], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "42"
+
+
+def test_shell_command_lines_are_checked_word_by_word():
+    for line in ("echo hi && claude -p x", "echo hi;codex exec x", "(kimi --print)"):
+        with pytest.raises(RuntimeError, match="real provider CLI"):
+            subprocess.Popen(line, shell=True)
+    with pytest.raises(RuntimeError, match="real provider CLI"):
+        subprocess.Popen(["env", "FOO=1", "opencode", "run", "x"])
+
+
+def test_executable_override_is_checked():
+    with pytest.raises(RuntimeError, match="real provider CLI"):
+        subprocess.Popen(["harmless"], executable="claude")
+
+
+@pytest.mark.parametrize(
+    "launch",
+    [
+        lambda: os.system("claude -p hi"),
+        lambda: os.system("echo hi & codex exec hi"),
+        lambda: getattr(os, "spawnlp", os.spawnl)(os.P_WAIT, "ollama", "ollama", "run", "m", "hi"),
+        lambda: os.execvp("kimi", ["kimi", "--print"]),
+    ],
+)
+def test_os_level_launchers_are_guarded(launch):
+    with pytest.raises(RuntimeError, match="real provider CLI"):
+        launch()
+
+
+def test_asyncio_subprocess_goes_through_the_guard():
+    import asyncio
+
+    async def go():
+        await asyncio.create_subprocess_exec("claude", "-p", "hi")
+
+    with pytest.raises(RuntimeError, match="real provider CLI"):
+        asyncio.run(go())
