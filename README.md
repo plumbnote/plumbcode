@@ -1,4 +1,4 @@
-<img src="assets/plumbcode.png" alt="PlumbCode" width="580">
+<img src="https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/plumbcode.png" alt="PlumbCode" width="580">
 
 # PlumbCode
 
@@ -37,7 +37,7 @@ Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode
 
 **Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by an automated test suite and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
 
-![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](assets/handover.gif)
+![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/handover.gif)
 
 *Concept animation, not a recording. For the real thing, run `plumbcode demo`.*
 
