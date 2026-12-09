@@ -421,7 +421,7 @@ def test_reset_clock_times_and_epoch_suffixes_are_parsed():
 def test_bad_cli_input_exits_2_on_stderr(tmp_path: Path, capsys):
     base = _base(tmp_path)
     assert main(base + ["init"]) == 0
-    assert main(base + ["init"]) == 1
+    assert main(base + ["init"]) == 2
     assert "already exists" in capsys.readouterr().err
     for cmd in (
         ["config", "--cooldown", "claude-code", "abc"],
@@ -559,12 +559,12 @@ def test_record_cmd_accepts_documented_statuses(tmp_path: Path):
     )
 
 
-def test_busy_workspace_exits_2(tmp_path: Path, monkeypatch, capsys):
+def test_busy_workspace_exits_3(tmp_path: Path, monkeypatch, capsys):
     from plumbcode import cli
 
     def busy(_args):
         raise WorkspaceBusyError("Another `plumbcode run` is already running")
 
     monkeypatch.setattr(cli, "_cmd_status", busy)
-    assert main(["status", "--workspace", str(tmp_path)]) == 2
+    assert main(["status", "--workspace", str(tmp_path)]) == 3
     assert "already running" in capsys.readouterr().err
