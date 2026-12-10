@@ -140,10 +140,17 @@ class WorkspaceBusyError(RuntimeError):
     """Another PlumbCode run holds this workspace."""
 
 
+_HELD_LOCKS: set[Path] = set()
+
+
 @contextlib.contextmanager
 def workspace_lock(workspace_dir: Path):
     """Exclusive per-workspace run lock. The OS drops it when the process dies, so it never goes stale."""
     path = refuse_redirect(ensure_state_dir(workspace_dir) / "run.lock", workspace_dir)
+    key = path.resolve()
+    if key in _HELD_LOCKS:  # already ours (the CLI locks before re-checking the session, then runs it)
+        yield
+        return
     handle = open(path, "a+b")
     try:
         handle.seek(0)
@@ -160,9 +167,11 @@ def workspace_lock(workspace_dir: Path):
         raise WorkspaceBusyError(
             f"Another `plumbcode run` is already running in {workspace_dir}; wait for it to finish."
         ) from None
+    _HELD_LOCKS.add(key)
     try:
         yield
     finally:
+        _HELD_LOCKS.discard(key)
         try:
             handle.seek(0)
             if os.name == "nt":

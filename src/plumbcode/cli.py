@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -13,7 +14,7 @@ from plumbcode import __version__
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
-from plumbcode.checkpoint import WorkspaceBusyError
+from plumbcode.checkpoint import WorkspaceBusyError, workspace_lock
 from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
 from plumbcode.git_utils import is_git_repo
 from plumbcode.ledger import LedgerStore
@@ -565,35 +566,37 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         if refused is not None:
             return refused
 
-    # Without --run this only shows the brief: the saved session is left untouched.
-    checkpoint, provider, brief = engine.resume_session(
-        session_id=existing_cp.session_id,
-        provider_override=provider_override,
-        persist=run,
-    )
+    # --run saves the re-checked session, so take the run lock before that save.
+    with workspace_lock(workspace) if run else contextlib.nullcontext():
+        # Without --run this only shows the brief: the saved session is left untouched.
+        checkpoint, provider, brief = engine.resume_session(
+            session_id=existing_cp.session_id,
+            provider_override=provider_override,
+            persist=run,
+        )
 
-    if getattr(args, "replay", False) or getattr(args, "interactive", False):
-        print(render_handover_replay(checkpoint, use_color=use_color))
-        print("")
+        if getattr(args, "replay", False) or getattr(args, "interactive", False):
+            print(render_handover_replay(checkpoint, use_color=use_color))
+            print("")
 
-    if provider:
-        if run:
-            print(f"Resumed with provider {provider.name}")
-            final_cp, event_log = engine.run_with_handover(
-                checkpoint,
-                router.get_adapters(),
-                max_handovers=getattr(args, "max_handovers", 4),
-                on_event=_stream_printer(args.stream, use_color),
-            )
-            print(render_handover_timeline(final_cp, use_color=use_color))
-            if final_cp.pause_reason == ALL_UNAVAILABLE:
-                _print_setup_help(router)
-            return _session_exit_code(final_cp, event_log)
-        print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
-        print(clean_multiline(brief))
-    else:
-        print(f"Session remains paused: {checkpoint.pause_reason}")
-    return EXIT_OK if provider else EXIT_NEGATIVE
+        if provider:
+            if run:
+                print(f"Resumed with provider {provider.name}")
+                final_cp, event_log = engine.run_with_handover(
+                    checkpoint,
+                    router.get_adapters(),
+                    max_handovers=getattr(args, "max_handovers", 4),
+                    on_event=_stream_printer(args.stream, use_color),
+                )
+                print(render_handover_timeline(final_cp, use_color=use_color))
+                if final_cp.pause_reason == ALL_UNAVAILABLE:
+                    _print_setup_help(router)
+                return _session_exit_code(final_cp, event_log)
+            print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
+            print(clean_multiline(brief))
+        else:
+            print(f"Session remains paused: {checkpoint.pause_reason}")
+        return EXIT_OK if provider else EXIT_NEGATIVE
 
 
 def _stream_printer(enabled: bool, use_color: bool):
@@ -613,27 +616,28 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if refused is not None:
         return refused
 
-    # run_with_handover trusts the stored provider, so re-check eligibility here:
-    # local-only mode, enabled flags, or cooldowns may have changed since.
-    if checkpoint.status == "active":
-        checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
+    with workspace_lock(workspace):  # before the re-check below saves the session
+        # run_with_handover trusts the stored provider, so re-check eligibility here:
+        # local-only mode, enabled flags, or cooldowns may have changed since.
+        if checkpoint.status == "active":
+            checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
 
-    if checkpoint.status != "active":
-        hint = f"Session is {checkpoint.status}; nothing was executed."
-        if checkpoint.status == "paused":
-            hint += " Verify the workspace, then use `plumbcode resume`."
-        print(hint, file=sys.stderr)
+        if checkpoint.status != "active":
+            hint = f"Session is {checkpoint.status}; nothing was executed."
+            if checkpoint.status == "paused":
+                hint += " Verify the workspace, then use `plumbcode resume`."
+            print(hint, file=sys.stderr)
 
-    final_cp, event_log = engine.run_with_handover(
-        checkpoint,
-        router.get_adapters(),
-        max_handovers=args.max_handovers,
-        on_event=_stream_printer(args.stream and not args.json, use_color),
-    )
-    if args.json:
-        print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
-    else:
-        print(render_handover_timeline(final_cp, use_color=use_color))
+        final_cp, event_log = engine.run_with_handover(
+            checkpoint,
+            router.get_adapters(),
+            max_handovers=args.max_handovers,
+            on_event=_stream_printer(args.stream and not args.json, use_color),
+        )
+        if args.json:
+            print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
+        else:
+            print(render_handover_timeline(final_cp, use_color=use_color))
     if final_cp.pause_reason == ALL_UNAVAILABLE:
         _print_setup_help(router)
     return _session_exit_code(final_cp, event_log)
