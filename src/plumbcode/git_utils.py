@@ -47,11 +47,15 @@ def _out(workspace_dir: Path, args: list[str], strip: bool = True) -> str:
 def _repo_filter_overrides(workspace_dir: Path) -> list[str]:
     """`-c` overrides that switch off every filter driver the repository's own config defines.
 
-    `git status` and `git diff` run a `filter.<name>.clean` command from `.git/config` on files
-    matched by `.gitattributes`, so an untrusted archive could run anything. The user's own
-    global drivers (git-lfs) keep working. Reading config never runs a filter.
+    `git status` and `git diff` run a `filter.<name>.clean` command from `.git/config` or
+    `config.worktree` on files matched by `.gitattributes`, so an untrusted archive could run
+    anything. The user's own global drivers (git-lfs) keep working. Reading config never runs a filter.
     """
-    listing = _out(workspace_dir, ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."])
+    # --worktree reads `config.worktree` when extensions.worktreeConfig is on; otherwise it equals --local.
+    listing = "\n".join(
+        _out(workspace_dir, ["config", scope, "--includes", "--name-only", "--get-regexp", r"^filter\."])
+        for scope in ("--local", "--worktree")
+    )
     drivers = sorted({name.rsplit(".", 1)[0] for name in listing.splitlines() if name.count(".") >= 2})
     off = ("clean=", "smudge=", "process=", "required=false")
     return [arg for d in drivers for setting in off for arg in ("-c", f"{d}.{setting}")]
