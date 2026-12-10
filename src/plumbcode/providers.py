@@ -172,10 +172,13 @@ class ProviderAdapter:
             f"{brief}"
         )
 
+    @property
+    def extra_args(self) -> list[str]:
+        return list(self.config.extra_args) if self.config else []
+
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
         """Build the subprocess command list for this provider."""
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, *extra, prompt]
+        return [self.command_name, *self.extra_args, prompt]
 
     def check_available(self) -> Tuple[bool, str]:
         """Check whether the provider CLI binary is installed on PATH."""
@@ -186,91 +189,43 @@ class ProviderAdapter:
             return True, ""
         return False, f"CLI '{cmd}' not found on PATH"
 
-    def detect_quota_limit(self, output: str, exit_code: int | None = None) -> bool:
-        """Detect whether provider output indicates a quota or rate limit."""
-        signal = detect_quota_signal(self.name, output, exit_code=exit_code)
-        return signal.detected
-
     def _outcome_to_result(self, outcome: SubprocessOutcome) -> ProviderResult:
         safe_stdout = redact_secrets(outcome.stdout or "")
         safe_stderr = redact_secrets(outcome.stderr or "")
-        cmd_str = redact_secrets(" ".join(outcome.command))
-        if outcome.interrupted or outcome.timed_out:
-            reason = "Provider execution timed out" if outcome.timed_out else "Provider execution interrupted"
-            cmd_outcome = CommandOutcome(
-                command=cmd_str,
+
+        def result(status: str, summary: str, ran: str = "failed", cooldown: int | None = None) -> ProviderResult:
+            evidence = CommandOutcome(
+                command=redact_secrets(" ".join(outcome.command)),
                 exit_code=outcome.exit_code,
-                status="interrupted",
-                summary=reason,
+                status=ran,
+                summary=summary,
                 stdout_tail=safe_stdout[-500:],
                 stderr_tail=safe_stderr[-500:],
                 timestamp=_utc_now(),
             )
             return ProviderResult(
-                provider=self.name,
-                status="interrupted",
-                summary=reason,
-                command_outcomes=[cmd_outcome],
+                provider=self.name, status=status, summary=summary, cooldown_seconds=cooldown, command_outcomes=[evidence]
             )
 
+        if outcome.interrupted or outcome.timed_out:
+            reason = "Provider execution timed out" if outcome.timed_out else "Provider execution interrupted"
+            return result("interrupted", reason, ran="interrupted")
         if outcome.exit_code == 0:
             if not self.can_edit_files:
-                summary = (
+                return result(
+                    "paused_for_review",
                     f"{self.display_name} returned advisory text output "
-                    "(text-only adapter cannot edit workspace files; review and apply manually)"
+                    "(text-only adapter cannot edit workspace files; review and apply manually)",
+                    ran="passed",
                 )
-                cmd_outcome = CommandOutcome(
-                    command=cmd_str,
-                    exit_code=0,
-                    status="passed",
-                    summary=summary,
-                    stdout_tail=safe_stdout[-500:],
-                    stderr_tail=safe_stderr[-500:],
-                    timestamp=_utc_now(),
-                )
-                return ProviderResult(
-                    provider=self.name,
-                    status="paused_for_review",
-                    summary=summary,
-                    command_outcomes=[cmd_outcome],
-                )
-            cmd_outcome = CommandOutcome(
-                command=cmd_str,
-                exit_code=0,
-                status="passed",
-                summary=f"{self.display_name} completed successfully",
-                stdout_tail=safe_stdout[-500:],
-                stderr_tail=safe_stderr[-500:],
-                timestamp=_utc_now(),
-            )
-            return ProviderResult(
-                provider=self.name,
-                status="completed",
-                summary=f"{self.display_name} completed successfully",
-                command_outcomes=[cmd_outcome],
-            )
+            return result("completed", f"{self.display_name} completed successfully", ran="passed")
 
         # Limit messages arrive at the end of the output; scanning only the tails keeps
         # earlier model text that merely mentions "rate limit" from triggering a handover.
         tail = f"{safe_stdout[-2000:]}\n{safe_stderr[-2000:]}"
         signal = detect_quota_signal(self.name, tail, exit_code=outcome.exit_code)
         if signal.detected:
-            cmd_outcome = CommandOutcome(
-                command=cmd_str,
-                exit_code=outcome.exit_code,
-                status="failed",
-                summary=signal.reason or "usage limit reached",
-                stdout_tail=safe_stdout[-500:],
-                stderr_tail=safe_stderr[-500:],
-                timestamp=_utc_now(),
-            )
-            return ProviderResult(
-                provider=self.name,
-                status="quota_limited",
-                summary=signal.reason or "usage limit reached",
-                cooldown_seconds=signal.retry_after_seconds,
-                command_outcomes=[cmd_outcome],
-            )
+            return result("quota_limited", signal.reason or "usage limit reached", cooldown=signal.retry_after_seconds)
 
         err_summary = (safe_stderr.strip() or safe_stdout.strip() or f"exit code {outcome.exit_code}")[:240]
         # Auth and network failures are not usage limits: no cooldown, no handover, an actionable reason.
@@ -282,21 +237,7 @@ class ProviderAdapter:
             )
         elif kind == "network":
             err_summary = f"Network problem (check connectivity, then `plumbcode resume --run`): {err_summary}"
-        cmd_outcome = CommandOutcome(
-            command=cmd_str,
-            exit_code=outcome.exit_code,
-            status="failed",
-            summary=err_summary,
-            stdout_tail=safe_stdout[-500:],
-            stderr_tail=safe_stderr[-500:],
-            timestamp=_utc_now(),
-        )
-        return ProviderResult(
-            provider=self.name,
-            status="error",
-            summary=err_summary,
-            command_outcomes=[cmd_outcome],
-        )
+        return result("error", err_summary)
 
     def execute(self, checkpoint: Checkpoint, workspace_dir: Path) -> ProviderResult:
         """Execute the provider CLI subprocess with the checkpoint handover prompt."""
@@ -326,33 +267,28 @@ class ProviderAdapter:
 class ClaudeCodeAdapter(ProviderAdapter):
     name = "claude-code"
     display_name = "Claude Code"
-    is_local = False
     default_command = "claude"
     install_hint = "npm install -g @anthropic-ai/claude-code"
     own_secret_env = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "-p", prompt, *extra]
+        return [self.command_name, "-p", prompt, *self.extra_args]
 
 
 class CodexAdapter(ProviderAdapter):
     name = "codex"
     display_name = "Codex"
-    is_local = False
     default_command = "codex"
     install_hint = "npm install -g @openai/codex"
     own_secret_env = frozenset({"OPENAI_API_KEY"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "exec", prompt, *extra]
+        return [self.command_name, "exec", prompt, *self.extra_args]
 
 
 class KimiCodeAdapter(ProviderAdapter):
     name = "kimi-code"
     display_name = "Kimi Code"
-    is_local = False
     default_command = "kimi"
     install_hint = "see https://github.com/MoonshotAI/kimi-cli"
     own_secret_env = frozenset({"MOONSHOT_API_KEY", "KIMI_API_KEY"})
@@ -360,21 +296,18 @@ class KimiCodeAdapter(ProviderAdapter):
     auto_approves = True
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "--print", "--prompt", prompt, *extra]
+        return [self.command_name, "--print", "--prompt", prompt, *self.extra_args]
 
 
 class OpenCodeAdapter(ProviderAdapter):
     name = "opencode"
     display_name = "OpenCode"
-    is_local = False
     default_command = "opencode"
     install_hint = "npm install -g opencode-ai"
     own_secret_env = None  # routes to many vendors itself
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "run", prompt, *extra]
+        return [self.command_name, "run", prompt, *self.extra_args]
 
 
 class OllamaAdapter(ProviderAdapter):
@@ -422,8 +355,7 @@ class OllamaAdapter(ProviderAdapter):
             return False, f"Ollama server not responding at {self._server_url()}"
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
-        extra = list(self.config.extra_args) if (self.config and self.config.extra_args) else []
-        return [self.command_name, "run", self.model_name, *extra, prompt]
+        return [self.command_name, "run", self.model_name, *self.extra_args, prompt]
 
 
 # ── ProviderRouter ───────────────────────────────────────────────────────────
@@ -439,7 +371,6 @@ class ProviderRouter:
     ) -> None:
         self.workspace_dir = Path(workspace_dir)
         self.config = config if config is not None else load_config(workspace_dir)
-        self.adapters = adapters if adapters is not None else {}
         self._default_adapters: dict[str, ProviderAdapter] = {
             "claude-code": ClaudeCodeAdapter(self.config.providers.get("claude-code")),
             "codex": CodexAdapter(self.config.providers.get("codex")),
@@ -471,17 +402,15 @@ class ProviderRouter:
     ) -> Tuple[bool, int]:
         if now is None:
             now = datetime.datetime.now(datetime.timezone.utc)
-        states = self.load_states()
-        state = states.get(provider_name)
-        if state and state.cooldown_until:
-            cooldown_until = datetime.datetime.fromisoformat(state.cooldown_until)
-            if cooldown_until.tzinfo is None:
-                cooldown_until = cooldown_until.replace(tzinfo=datetime.timezone.utc)
-            if now < cooldown_until:
-                remaining = int((cooldown_until - now).total_seconds())
-                return True, max(1, remaining)
+        state = self.load_states().get(provider_name)
+        if not (state and state.cooldown_until):
             return False, 0
-        return False, 0
+        cooldown_until = datetime.datetime.fromisoformat(state.cooldown_until)
+        if cooldown_until.tzinfo is None:
+            cooldown_until = cooldown_until.replace(tzinfo=datetime.timezone.utc)
+        if now >= cooldown_until:
+            return False, 0
+        return True, max(1, int((cooldown_until - now).total_seconds()))
 
     def mark_rate_limited(
         self,
@@ -493,15 +422,10 @@ class ProviderRouter:
         if now is None:
             now = datetime.datetime.now(datetime.timezone.utc)
         if cooldown_seconds is None:
-            cfg = self.config.providers.get(
-                provider_name,
-                ProviderConfig(name=provider_name, display_name=provider_name),
-            )
-            cooldown_seconds = cfg.cooldown_seconds
+            cfg = self.config.providers.get(provider_name)
+            cooldown_seconds = cfg.cooldown_seconds if cfg else 900
+        cooldown_seconds = min(cooldown_seconds if cooldown_seconds > 0 else 900, MAX_COOLDOWN_SECONDS)
         states = self.load_states()
-        if cooldown_seconds <= 0:
-            cooldown_seconds = 900
-        cooldown_seconds = min(cooldown_seconds, MAX_COOLDOWN_SECONDS)
         cooldown_until = (now + datetime.timedelta(seconds=cooldown_seconds)).isoformat()
         state = ProviderState(
             name=provider_name,

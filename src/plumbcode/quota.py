@@ -14,7 +14,6 @@ class QuotaSignal:
     provider: str
     reason: str = ""
     retry_after_seconds: int | None = None
-    matched_pattern: str = ""
 
 
 _RETRY_AFTER_RE = re.compile(r"retry[-_\s]?after[:\s=]+(\d+)\s*(?:s|sec|secs|seconds?)?\b", re.IGNORECASE)
@@ -158,41 +157,11 @@ def detect_quota_signal(
         return QuotaSignal(detected=False, provider=provider)
 
     text = output or ""
-    retry_after = parse_retry_after(text)
-
     # Only reachable on Windows: POSIX exit statuses are 0-255 (429 would wrap to 173).
-    if exit_code == 429:
-        return QuotaSignal(
-            detected=True,
-            provider=provider,
-            reason="HTTP 429 rate limit exceeded",
-            retry_after_seconds=retry_after,
-            matched_pattern="exit_code==429",
-        )
-
-    for pattern, reason in _PROVIDER_PATTERNS.get(provider, []):
-        match = pattern.search(text)
-        if match:
-            return QuotaSignal(
-                detected=True,
-                provider=provider,
-                reason=reason,
-                retry_after_seconds=retry_after,
-                matched_pattern=match.group(0),
-            )
-
-    if provider == "ollama":
+    reason = "HTTP 429 rate limit exceeded" if exit_code == 429 else None
+    # Ollama is local: only its own (memory) patterns apply, never the generic cloud ones.
+    patterns = _PROVIDER_PATTERNS.get(provider, []) + ([] if provider == "ollama" else _GENERIC_QUOTA_PATTERNS)
+    reason = reason or next((why for pattern, why in patterns if pattern.search(text)), None)
+    if reason is None:
         return QuotaSignal(detected=False, provider=provider)
-
-    for pattern, reason in _GENERIC_QUOTA_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            return QuotaSignal(
-                detected=True,
-                provider=provider,
-                reason=reason,
-                retry_after_seconds=retry_after,
-                matched_pattern=match.group(0),
-            )
-
-    return QuotaSignal(detected=False, provider=provider)
+    return QuotaSignal(detected=True, provider=provider, reason=reason, retry_after_seconds=parse_retry_after(text))

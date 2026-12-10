@@ -150,54 +150,36 @@ class SessionEngine:
             exclude.add(from_provider)
 
         next_provider = self.router.select_next(exclude=exclude)
-        to_name = next_provider.name if next_provider else None
-
-        self._run_configured_hooks(
-            "pre_handover",
-            checkpoint,
-            from_provider=from_provider,
-            to_provider=to_name,
-            reason=reason,
+        self._record_handover(
+            checkpoint, from_provider, next_provider, reason, applied_cooldown,
+            pause_reason="All providers unavailable or cooling down",
         )
+        return checkpoint, next_provider
 
-        event = HandoverEvent(
-            timestamp=_utc_now(),
-            from_provider=from_provider,
-            to_provider=to_name,
-            reason=reason,
-            cooldown_seconds=applied_cooldown,
-        )
-        checkpoint.handover_history.append(event)
-
-        if next_provider is None:
-            checkpoint.status = "paused"
-            checkpoint.pause_reason = "All providers unavailable or cooling down"
-            checkpoint.active_provider = None
-            self.store.save(checkpoint)
-            self.ledger.append(
-                LedgerEntry(
-                    timestamp=_utc_now(),
-                    session_id=checkpoint.session_id,
-                    event_type="handover",
-                    from_provider=from_provider,
-                    to_provider=None,
-                    status="paused",
-                    reason=reason,
-                    cooldown_seconds=applied_cooldown,
-                )
-            )
-            self._run_configured_hooks(
-                "post_handover",
-                checkpoint,
+    def _record_handover(
+        self,
+        checkpoint: Checkpoint,
+        from_provider: str | None,
+        to: ProviderConfig | None,
+        reason: str,
+        cooldown_seconds: int,
+        pause_reason: str,
+    ) -> None:
+        """Move the session to `to` (or pause it when None), with hooks, history and ledger."""
+        to_name = to.name if to else None
+        self._run_configured_hooks("pre_handover", checkpoint, from_provider, to_name, reason)
+        checkpoint.handover_history.append(
+            HandoverEvent(
+                timestamp=_utc_now(),
                 from_provider=from_provider,
-                to_provider=None,
+                to_provider=to_name,
                 reason=reason,
+                cooldown_seconds=cooldown_seconds,
             )
-            return checkpoint, None
-
-        checkpoint.active_provider = next_provider.name
-        checkpoint.status = "active"
-        checkpoint.pause_reason = None
+        )
+        checkpoint.active_provider = to_name
+        checkpoint.status = "active" if to else "paused"
+        checkpoint.pause_reason = None if to else pause_reason
         self.store.save(checkpoint)
         self.ledger.append(
             LedgerEntry(
@@ -205,20 +187,13 @@ class SessionEngine:
                 session_id=checkpoint.session_id,
                 event_type="handover",
                 from_provider=from_provider,
-                to_provider=next_provider.name,
-                status="active",
+                to_provider=to_name,
+                status=checkpoint.status,
                 reason=reason,
-                cooldown_seconds=applied_cooldown,
+                cooldown_seconds=cooldown_seconds,
             )
         )
-        self._run_configured_hooks(
-            "post_handover",
-            checkpoint,
-            from_provider=from_provider,
-            to_provider=next_provider.name,
-            reason=reason,
-        )
-        return checkpoint, next_provider
+        self._run_configured_hooks("post_handover", checkpoint, from_provider, to_name, reason)
 
     def resume_session(
         self,
@@ -229,24 +204,14 @@ class SessionEngine:
         """Pick the provider to continue with. With persist=False nothing is written: the
         checkpoint is returned as saved, plus the provider a `--run` would use."""
         checkpoint = self.store.load(session_id)
+        wanted = provider_override or checkpoint.active_provider
+        selected = (wanted and self.router.eligible(wanted)) or None
+        # A dry run reports an ineligible --provider as None rather than substituting another.
+        if selected is None and not (provider_override and not persist):
+            selected = self.router.select_next()
         if not persist:
-            if provider_override:
-                selected = self.router.eligible(provider_override)
-            else:
-                selected = (
-                    self.router.eligible(checkpoint.active_provider) if checkpoint.active_provider else None
-                ) or self.router.select_next()
             return checkpoint, selected, self.store.render_handover_brief(checkpoint)
         self.store.refresh_workspace(checkpoint)
-
-        selected: ProviderConfig | None = None
-        if provider_override:
-            selected = self.router.eligible(provider_override)
-        elif checkpoint.active_provider:
-            selected = self.router.eligible(checkpoint.active_provider)
-
-        if selected is None:
-            selected = self.router.select_next()
 
         if selected is not None:
             checkpoint.active_provider = selected.name
@@ -383,65 +348,19 @@ class SessionEngine:
                     unavailable_providers.add(provider_name)
                     skip_reason = f"Provider unavailable: {avail_reason or 'CLI not installed'}"
                     next_provider = self.router.select_next(exclude=unavailable_providers)
-                    to_name = next_provider.name if next_provider else None
-                    self._run_configured_hooks(
-                        "pre_handover",
-                        checkpoint,
-                        from_provider=provider_name,
-                        to_provider=to_name,
-                        reason=skip_reason,
-                    )
-                    checkpoint.handover_history.append(
-                        HandoverEvent(
-                            timestamp=_utc_now(),
-                            from_provider=provider_name,
-                            to_provider=to_name,
-                            reason=skip_reason,
-                            cooldown_seconds=0,
-                        )
+                    self._record_handover(
+                        checkpoint, provider_name, next_provider, skip_reason, 0, pause_reason=ALL_UNAVAILABLE
                     )
                     _emit(
                         {
                             "event": "handover",
                             "from": provider_name,
-                            "to": to_name,
+                            "to": checkpoint.active_provider,
                             "reason": skip_reason,
                         }
                     )
-                    self.ledger.append(
-                        LedgerEntry(
-                            timestamp=_utc_now(),
-                            session_id=checkpoint.session_id,
-                            event_type="handover",
-                            from_provider=provider_name,
-                            to_provider=to_name,
-                            status="active" if next_provider else "paused",
-                            reason=skip_reason,
-                            cooldown_seconds=0,
-                        )
-                    )
                     if next_provider is None:
-                        checkpoint.status = "paused"
-                        checkpoint.pause_reason = ALL_UNAVAILABLE
-                        checkpoint.active_provider = None
-                        self.store.save(checkpoint)
-                        self._run_configured_hooks(
-                            "post_handover",
-                            checkpoint,
-                            from_provider=provider_name,
-                            to_provider=None,
-                            reason=skip_reason,
-                        )
                         break
-                    checkpoint.active_provider = next_provider.name
-                    self.store.save(checkpoint)
-                    self._run_configured_hooks(
-                        "post_handover",
-                        checkpoint,
-                        from_provider=provider_name,
-                        to_provider=next_provider.name,
-                        reason=skip_reason,
-                    )
                     continue
 
             next_step = self.store.first_unfinished_step(checkpoint)
@@ -531,18 +450,12 @@ class SessionEngine:
                 self.store.save(checkpoint)
                 break
 
-            if result.status == "paused_for_review":
+            if result.status in ("paused_for_review", "interrupted"):
                 checkpoint.status = "paused"
-                checkpoint.pause_reason = (
-                    result.summary or "Advisory output received; review and apply changes manually"
-                )
-                self.store.save(checkpoint)
-                break
-
-            if result.status == "interrupted":
-                checkpoint.status = "paused"
-                checkpoint.pause_reason = (
-                    result.summary or "Execution interrupted; verify command state before resuming"
+                checkpoint.pause_reason = result.summary or (
+                    "Advisory output received; review and apply changes manually"
+                    if result.status == "paused_for_review"
+                    else "Execution interrupted; verify command state before resuming"
                 )
                 self.store.save(checkpoint)
                 break

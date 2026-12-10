@@ -212,29 +212,29 @@ def run_subprocess(
     for name in drop_env or ():
         merged_env.pop(name, None)
 
-    resolved = resolve_executable(command[0], cwd) if command else None
-    if resolved is None:
-        # Never fall back to a bare name: the OS would search the working directory.
+    def not_started(exit_code: int, message: str) -> SubprocessOutcome:
         return SubprocessOutcome(
             command=list(command),
-            exit_code=127,
-            stderr=f"Command not found on PATH: {command[0] if command else ''}",
+            exit_code=exit_code,
+            stderr=message,
             duration_seconds=round(time.monotonic() - start, 3),
         )
+
+    binary = command[0] if command else ""
+    resolved = resolve_executable(binary, cwd)
+    if resolved is None:
+        # Never fall back to a bare name: the OS would search the working directory.
+        return not_started(127, f"Command not found on PATH: {binary}")
     resolved_command = [resolved, *command[1:]]
     if os.name == "nt" and resolved.lower().endswith((".cmd", ".bat")):
         # A .cmd/.bat shim runs through cmd.exe, which re-parses the command line and ignores
         # list2cmdline's \" escaping: `&`, `|`, `%`... in an argument could run other commands.
         bad = next((a for a in command[1:] if any(c in a for c in _CMD_METACHARS)), None)
         if bad is not None:
-            return SubprocessOutcome(
-                command=list(command),
-                exit_code=126,
-                stderr=(
-                    f"Refusing to pass an argument with cmd.exe metacharacters to {os.path.basename(resolved)} "
-                    f"(a .cmd/.bat shim runs through cmd.exe): {bad[:80]!r}"
-                ),
-                duration_seconds=round(time.monotonic() - start, 3),
+            return not_started(
+                126,
+                f"Refusing to pass an argument with cmd.exe metacharacters to {os.path.basename(resolved)} "
+                f"(a .cmd/.bat shim runs through cmd.exe): {bad[:80]!r}",
             )
 
     popen_kwargs: dict = {
@@ -253,21 +253,9 @@ def run_subprocess(
     try:
         proc = subprocess.Popen(resolved_command, **popen_kwargs)
     except FileNotFoundError:
-        binary = command[0] if command else ""
-        return SubprocessOutcome(
-            command=list(command),
-            exit_code=127,
-            stderr=f"Command not found: {binary}",
-            duration_seconds=round(time.monotonic() - start, 3),
-        )
+        return not_started(127, f"Command not found: {binary}")
     except OSError as exc:
-        binary = command[0] if command else ""
-        return SubprocessOutcome(
-            command=list(command),
-            exit_code=126,
-            stderr=f"Failed to execute {binary}: {exc}",
-            duration_seconds=round(time.monotonic() - start, 3),
-        )
+        return not_started(126, f"Failed to execute {binary}: {exc}")
 
     job = _job_for(proc)
     kill_job = True
@@ -282,7 +270,8 @@ def run_subprocess(
             stderr=stderr or "",
             duration_seconds=round(time.monotonic() - start, 3),
         )
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        timed_out = isinstance(exc, subprocess.TimeoutExpired)
         _kill_process_tree(proc)
         try:
             stdout, stderr = proc.communicate(timeout=2)
@@ -292,22 +281,9 @@ def run_subprocess(
             command=list(command),
             exit_code=None,
             stdout=stdout or "",
-            stderr=(stderr or "") or f"Timed out after {timeout_seconds}s",
-            timed_out=True,
-            duration_seconds=round(time.monotonic() - start, 3),
-        )
-    except KeyboardInterrupt:
-        _kill_process_tree(proc)
-        try:
-            stdout, stderr = proc.communicate(timeout=2)
-        except Exception:
-            stdout, stderr = "", ""
-        return SubprocessOutcome(
-            command=list(command),
-            exit_code=None,
-            stdout=stdout or "",
-            stderr=(stderr or "") or "Interrupted by user",
-            interrupted=True,
+            stderr=stderr or (f"Timed out after {timeout_seconds}s" if timed_out else "Interrupted by user"),
+            timed_out=timed_out,
+            interrupted=not timed_out,
             duration_seconds=round(time.monotonic() - start, 3),
         )
     finally:

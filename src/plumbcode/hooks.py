@@ -24,18 +24,6 @@ class HookOutcome:
     timed_out: bool = False
     duration_seconds: float = 0.0
 
-    def to_dict(self) -> dict:
-        return {
-            "hook": self.hook,
-            "command": self.command,
-            "exit_code": self.exit_code,
-            "passed": self.passed,
-            "stdout_tail": self.stdout_tail,
-            "stderr_tail": self.stderr_tail,
-            "timed_out": self.timed_out,
-            "duration_seconds": self.duration_seconds,
-        }
-
 
 def split_command(raw_cmd: str) -> list[str]:
     """Split a configured command line into argv without a shell (raises ValueError on bad quoting)."""

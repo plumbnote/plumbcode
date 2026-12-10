@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,18 +32,7 @@ class LedgerEntry:
     duration_seconds: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "timestamp": self.timestamp,
-            "session_id": self.session_id,
-            "event_type": self.event_type,
-            "provider": self.provider,
-            "from_provider": self.from_provider,
-            "to_provider": self.to_provider,
-            "status": self.status,
-            "reason": self.reason,
-            "cooldown_seconds": self.cooldown_seconds,
-            "duration_seconds": self.duration_seconds,
-        }
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LedgerEntry:

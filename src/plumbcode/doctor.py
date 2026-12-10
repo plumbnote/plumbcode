@@ -6,7 +6,7 @@ import functools
 import json
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +33,7 @@ class DoctorCheck:
     detail: str
 
     def to_dict(self) -> dict[str, str]:
-        return {
-            "category": self.category,
-            "name": self.name,
-            "status": self.status,
-            "detail": self.detail,
-        }
+        return asdict(self)
 
 
 @dataclass
@@ -119,23 +114,9 @@ def run_doctor(
     snapshot = capture_workspace_snapshot(workspace)
     if is_git_repo(workspace):
         changed_count = len(set(snapshot.changed_files) | set(snapshot.untracked_files))
-        checks.append(
-            DoctorCheck(
-                category="workspace",
-                name="git",
-                status="ok",
-                detail=f"branch={snapshot.branch or '(detached)'}, {changed_count} modified/untracked",
-            )
-        )
+        checks.append(DoctorCheck("workspace", "git", "ok", f"branch={snapshot.branch or '(detached)'}, {changed_count} modified/untracked"))
     else:
-        checks.append(
-            DoctorCheck(
-                category="workspace",
-                name="git",
-                status="warn",
-                detail="not a Git repository (run `git init` for diff capture)",
-            )
-        )
+        checks.append(DoctorCheck("workspace", "git", "warn", "not a Git repository (run `git init` for diff capture)"))
 
     # Headless provider runs (`claude -p`, `codex exec`) skip the CLIs' own workspace-trust prompts,
     # so repo-supplied agent settings, hooks, instructions and MCP servers apply without asking.
@@ -185,71 +166,29 @@ def run_doctor(
                 )
             )
         except (OSError, ValueError, TypeError, AttributeError) as exc:
-            checks.append(
-                DoctorCheck(
-                    category="config",
-                    name=".plumbcode/config.json",
-                    status="error",
-                    detail=f"malformed config: {exc}",
-                )
-            )
+            checks.append(DoctorCheck("config", ".plumbcode/config.json", "error", f"malformed config: {exc}"))
             config = ProjectConfig.default()
     else:
         config = ProjectConfig.default()
-        checks.append(
-            DoctorCheck(
-                category="config",
-                name=".plumbcode/config.json",
-                status="warn",
-                detail="not initialized (using defaults; run `plumbcode init` or `plumbcode wizard`)",
-            )
-        )
+        checks.append(DoctorCheck("config", ".plumbcode/config.json", "warn", "not initialized (using defaults; run `plumbcode init` or `plumbcode wizard`)"))
 
     # 3. PlumbCenter providers.json + boolean-only keyring/DPAPI/env checks
     pc_path = Path(providers_json) if providers_json else default_providers_path()
     if pc_path.exists():
         pc_data = load_plumbcenter_providers(pc_path)
         if pc_data:
-            checks.append(
-                DoctorCheck(
-                    category="plumbcenter",
-                    name="providers.json",
-                    status="ok",
-                    detail=f"loaded {len(pc_data)} provider(s) from {pc_path}",
-                )
-            )
+            checks.append(DoctorCheck("plumbcenter", "providers.json", "ok", f"loaded {len(pc_data)} provider(s) from {pc_path}"))
             for vendor, entry in pc_data.items():
                 if entry.get("enabled") is False:
-                    checks.append(
-                        DoctorCheck(
-                            category="keyring",
-                            name=vendor,
-                            status="ok",
-                            detail="disabled in PlumbCenter",
-                        )
-                    )
+                    checks.append(DoctorCheck("keyring", vendor, "ok", "disabled in PlumbCenter"))
                     continue
                 if vendor == "ollama":
                     url = entry.get("base_url") or "http://127.0.0.1:11434"
                     if probe_endpoints:
                         ok, detail = _probe_http_endpoint(f"{url.rstrip('/')}/api/tags")
-                        checks.append(
-                            DoctorCheck(
-                                category="endpoint",
-                                name="ollama",
-                                status="ok" if ok else "warn",
-                                detail=f"{url} — {detail}",
-                            )
-                        )
+                        checks.append(DoctorCheck("endpoint", "ollama", "ok" if ok else "warn", f"{url} — {detail}"))
                     else:
-                        checks.append(
-                            DoctorCheck(
-                                category="keyring",
-                                name="ollama",
-                                status="ok",
-                                detail="local provider (no API key required)",
-                            )
-                        )
+                        checks.append(DoctorCheck("keyring", "ollama", "ok", "local provider (no API key required)"))
                     continue
 
                 has_key = has_plumbcenter_secret(
@@ -272,32 +211,11 @@ def run_doctor(
                 )
                 if probe_endpoints and entry.get("base_url"):
                     ok, detail = _probe_http_endpoint(entry["base_url"])
-                    checks.append(
-                        DoctorCheck(
-                            category="endpoint",
-                            name=vendor,
-                            status="ok" if ok else "warn",
-                            detail=f"{entry['base_url']} — {detail}",
-                        )
-                    )
+                    checks.append(DoctorCheck("endpoint", vendor, "ok" if ok else "warn", f"{entry['base_url']} — {detail}"))
         else:
-            checks.append(
-                DoctorCheck(
-                    category="plumbcenter",
-                    name="providers.json",
-                    status="error",
-                    detail=f"file exists at {pc_path} but is empty or malformed JSON",
-                )
-            )
+            checks.append(DoctorCheck("plumbcenter", "providers.json", "error", f"file exists at {pc_path} but is empty or malformed JSON"))
     else:
-        checks.append(
-            DoctorCheck(
-                category="plumbcenter",
-                name="providers.json",
-                status="warn",
-                detail=f"not found at {pc_path} (optional; set PLUMBNOTE_HOME or run PlumbCenter)",
-            )
-        )
+        checks.append(DoctorCheck("plumbcenter", "providers.json", "warn", f"not found at {pc_path} (optional; set PLUMBNOTE_HOME or run PlumbCenter)"))
 
     # 4. Provider CLI availability & quota/cooldown health
     router = ProviderRouter(workspace, config=config)
@@ -340,9 +258,7 @@ def run_doctor(
                         f"(`plumbcode config --timeout {name} 7200`, or 0 for no limit)",
                     )
                 )
-            checks.append(
-                DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}")
-            )
+            checks.append(DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}"))
         else:
             reason = row.get("reason") or "unavailable"
             if adapter and ("not found on PATH" in reason or "not responding" in reason):

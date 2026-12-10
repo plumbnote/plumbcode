@@ -141,17 +141,13 @@ def _cmd_trust(args: argparse.Namespace) -> int:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
-    if args.wizard:
-        if args.order or args.local_only:
-            return _fail("--wizard asks for these settings; drop --order/--local-only.", 2)
-        existing = workspace / ".plumbcode" / "config.json"
-        if existing.exists() and not args.force:
-            return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
-        return _cmd_wizard(args)
-
+    if args.wizard and (args.order or args.local_only):
+        return _fail("--wizard asks for these settings; drop --order/--local-only.", 2)
     existing = workspace / ".plumbcode" / "config.json"
     if existing.exists() and not args.force:
         return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
+    if args.wizard:
+        return _cmd_wizard(args)
 
     config = ProjectConfig.default()
     if args.order:
@@ -321,10 +317,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
 def _cmd_checkpoint(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     if args.brief:
         print(clean_multiline(store.render_handover_brief(checkpoint)))
@@ -382,10 +375,7 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     payload = {
         "session_id": checkpoint.session_id,
@@ -409,10 +399,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 def _cmd_timeline(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     if args.json:
         payload = {
@@ -565,10 +552,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             2,
         )
 
-    try:
-        existing_cp = engine.store.load(session_id)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    existing_cp = engine.store.load(session_id)
 
     run = getattr(args, "run", False)
     if existing_cp.status == "completed":
@@ -595,16 +579,11 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     if provider:
         if run:
             print(f"Resumed with provider {provider.name}")
-            on_event = (
-                (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
-                if getattr(args, "stream", False)
-                else None
-            )
             final_cp, event_log = engine.run_with_handover(
                 checkpoint,
                 router.get_adapters(),
                 max_handovers=getattr(args, "max_handovers", 4),
-                on_event=on_event,
+                on_event=_stream_printer(args.stream, use_color),
             )
             print(render_handover_timeline(final_cp, use_color=use_color))
             if final_cp.pause_reason == ALL_UNAVAILABLE:
@@ -617,15 +596,19 @@ def _cmd_resume(args: argparse.Namespace) -> int:
     return EXIT_OK if provider else EXIT_NEGATIVE
 
 
+def _stream_printer(enabled: bool, use_color: bool):
+    """`--stream`: print each run event as it happens (None = stay quiet)."""
+    if not enabled:
+        return None
+    return lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True)
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     router = ProviderRouter(workspace)
     engine = SessionEngine(workspace, router=router)
     use_color = _use_color(args)
-    try:
-        checkpoint = engine.store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = engine.store.load(args.session)
     refused = _require_trust(args, workspace, router.config)
     if refused is not None:
         return refused
@@ -641,16 +624,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             hint += " Verify the workspace, then use `plumbcode resume`."
         print(hint, file=sys.stderr)
 
-    on_event = (
-        (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
-        if (not args.json and getattr(args, "stream", False))
-        else None
-    )
     final_cp, event_log = engine.run_with_handover(
         checkpoint,
         router.get_adapters(),
         max_handovers=args.max_handovers,
-        on_event=on_event,
+        on_event=_stream_printer(args.stream and not args.json, use_color),
     )
     if args.json:
         print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
