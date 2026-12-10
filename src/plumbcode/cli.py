@@ -48,7 +48,7 @@ def _session_exit_code(checkpoint, event_log: list[dict]) -> int:
     if checkpoint.status == "completed":
         return EXIT_OK
     if any(e.get("summary") == "Provider execution interrupted" for e in event_log):
-        return EXIT_INTERRUPTED  # Ctrl+C reached the provider; the runner recorded it and returned
+        return EXIT_INTERRUPTED  # Ctrl-C reached the provider; the runner recorded it and returned
     reason = checkpoint.pause_reason or ""
     if reason == ALL_UNAVAILABLE or reason.startswith("Network problem"):
         return EXIT_RUNTIME

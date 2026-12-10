@@ -57,7 +57,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 - Two PlumbCode processes saving in one repo no longer crash with `PermissionError` (unique temp files, short retry).
 - Redaction now covers Stripe `sk_live_`/`sk_test_`, `hf_`, `glpat-`, `npm_` tokens, `Authorization: Basic`, values starting with `$` that are not `$VAR`, dotted values, and short values of exact secret names (`PASSWORD=hunter2`).
 - A huge `retry-after` no longer raises `OverflowError`; cooldowns are capped at 7 days.
-- Windows: grandchild processes whose parent had already exited survived a timeout or Ctrl+C. Provider CLIs now run in a Job Object (#2).
+- Windows: grandchild processes whose parent had already exited survived a timeout or Ctrl-C. Provider CLIs now run in a Job Object (#2).
 - Progress an agent recorded with `plumbcode checkpoint` during a run was overwritten when the run ended.
 - A provider that kept returning `progress` could loop forever; provider runs per `run` are now capped.
 - `resume --provider NAME` silently used another provider when NAME was disabled or cooling down (#6).
