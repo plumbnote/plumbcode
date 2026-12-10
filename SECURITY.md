@@ -28,7 +28,7 @@
 - Headless provider runs skip the CLIs' own workspace-trust prompts, so a repository's `.claude/` settings and hooks, `CLAUDE.md`/`AGENTS.md` and `.mcp.json` apply without asking. `plumbcode doctor` warns when they are present.
 - `plumbcode doctor`, `status`, `history`, `timeline` and `report` never execute anything taken from that file. `doctor` only runs `--version` on the built-in CLI names (`claude`, `codex`, `kimi`, `opencode`) found on your `PATH`.
 - Programs are looked up on `PATH` only. A file in the checkout or the current directory (`claude.bat`, `git.exe`) is never run for a bare command name, including for `git`; relative `PATH` entries and entries inside the checkout (`./node_modules/.bin`) are skipped. A `command` written with an explicit path is used as given (and needs trust).
-- Git runs with `core.fsmonitor`, repository hooks, external diff drivers and textconv filters switched off, so a crafted `.git/config` cannot execute anything while PlumbCode reads the workspace.
+- Git runs with `core.fsmonitor`, repository hooks, external diff drivers, textconv filters and the filter drivers (`clean`, `smudge`, `process`) defined in the repository's own config switched off, so a crafted `.git/config` cannot execute anything while PlumbCode reads the workspace.
 - `plumbcode demo --dir PATH` refuses a directory that is not empty.
 - Still read what `plumbcode trust` shows you before approving it inside an untrusted Git checkout.
 

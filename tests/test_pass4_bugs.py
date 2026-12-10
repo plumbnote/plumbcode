@@ -116,3 +116,8 @@ def test_resume_without_run_on_a_completed_session_says_it_is_completed(tmp_path
     out = capsys.readouterr().out
     assert "already completed" in out
     assert "Would continue" not in out
+
+
+def test_demo_ends_with_the_next_command_to_run(capsys):
+    assert main(["--no-color", "demo"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("run `plumbcode doctor` to see which provider CLIs are ready.")
