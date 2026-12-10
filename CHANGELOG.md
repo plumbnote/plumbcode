@@ -49,7 +49,8 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Fixed
 
-- Security: `git status`/`git diff` in a checkout could run a `filter.<name>.clean` command defined in that repo's own `.git/config` (for example from `doctor`). Filter drivers from the repo config are now switched off while PlumbCode reads Git state; your global ones (git-lfs) still work.
+- Security: `git status`/`git diff` in a checkout could run a `filter.<name>.clean` command defined in that repo's own `.git/config` (for example from `doctor`). Filter drivers from the repo config (including a per-worktree `config.worktree`) are now switched off while PlumbCode reads Git state; your global ones (git-lfs) still work.
+- A second `run` or `resume --run` in a busy workspace could re-check and save the session (changing its provider or status) before it was refused. The run lock is now taken first.
 - A workspace inside a larger repository listed changed files from outside the workspace in the brief and in `doctor`.
 - A session started while no provider was eligible never recorded its base commit, so later diffs missed committed work.
 - Verify output made of one long line was stored as empty in the brief; a `null` output tail in a checkpoint crashed the brief.
