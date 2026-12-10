@@ -105,8 +105,12 @@ def run_doctor(
     providers_json: Path | None = None,
     probe_endpoints: bool = False,
     keyring_module: Any | None = None,
+    probe_versions: bool = True,
 ) -> DoctorReport:
-    """Run workspace, PlumbCenter, keyring, CLI, and quota/cooldown health checks."""
+    """Run workspace, PlumbCenter, keyring, CLI, and quota/cooldown health checks.
+
+    probe_versions=False never starts a provider CLI (no `<cli> --version`): the MCP tool uses it.
+    """
     workspace = Path(workspace_dir).resolve()
     checks: list[DoctorCheck] = []
 
@@ -258,7 +262,7 @@ def run_doctor(
                         f"(`plumbcode config --timeout {name} 7200`, or 0 for no limit)",
                     )
                 )
-            checks.append(DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}"))
+            checks.append(DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter) if probe_versions else ''}{level}"))
         else:
             reason = row.get("reason") or "unavailable"
             if adapter and ("not found on PATH" in reason or "not responding" in reason):

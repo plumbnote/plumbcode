@@ -65,6 +65,8 @@ jobs:
           pip install --no-deps .
           plumbcode --version
           plumbcode demo --json
+          test -f "$(plumbcode skill path)"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python -m plumbcode mcp | grep -q handover_brief
 
   installer:
     name: One-line installer on ${{ matrix.os }}
