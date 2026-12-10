@@ -133,6 +133,8 @@ class ProviderAdapter:
     # Vendor API-key variables this CLI may use; every other vendor's key is removed from its env.
     # None means "uses many vendors" (OpenCode), so nothing is removed.
     own_secret_env: frozenset[str] | None = frozenset()
+    # How to get the CLI onto PATH; shown by `doctor`, `start` and `run` when it is missing.
+    install_hint: str = ""
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self.config = config
@@ -326,6 +328,7 @@ class ClaudeCodeAdapter(ProviderAdapter):
     display_name = "Claude Code"
     is_local = False
     default_command = "claude"
+    install_hint = "npm install -g @anthropic-ai/claude-code"
     own_secret_env = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
@@ -338,6 +341,7 @@ class CodexAdapter(ProviderAdapter):
     display_name = "Codex"
     is_local = False
     default_command = "codex"
+    install_hint = "npm install -g @openai/codex"
     own_secret_env = frozenset({"OPENAI_API_KEY"})
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
@@ -350,6 +354,7 @@ class KimiCodeAdapter(ProviderAdapter):
     display_name = "Kimi Code"
     is_local = False
     default_command = "kimi"
+    install_hint = "see https://github.com/MoonshotAI/kimi-cli"
     own_secret_env = frozenset({"MOONSHOT_API_KEY", "KIMI_API_KEY"})
     # `kimi --print` implies --yolo (per `kimi --help`): every tool call is approved.
     auto_approves = True
@@ -364,6 +369,7 @@ class OpenCodeAdapter(ProviderAdapter):
     display_name = "OpenCode"
     is_local = False
     default_command = "opencode"
+    install_hint = "npm install -g opencode-ai"
     own_secret_env = None  # routes to many vendors itself
 
     def build_command(self, prompt: str, checkpoint: Checkpoint, workspace_dir: Path) -> list[str]:
@@ -376,6 +382,7 @@ class OllamaAdapter(ProviderAdapter):
     display_name = "Ollama"
     can_edit_files = False
     default_command = "ollama"
+    install_hint = "https://ollama.com/download, then `ollama serve`"
 
     @property
     def is_local(self) -> bool:
@@ -602,7 +609,39 @@ class ProviderRouter:
                     "is_cooling_down": cooling,
                     "seconds_until_available": remaining,
                     "reason": reason,
+                    "checked": check_availability,
                     "capabilities": cfg.capabilities or ["code", "edit", "test"],
                 }
             )
         return result
+
+
+def setup_help(router: ProviderRouter) -> str:
+    """Say which provider CLIs were looked for and how to install one, or "" when one is ready.
+
+    Only enabled providers that a run could pick are listed (not local-only-blocked or
+    manual-only ones), so the list matches what `plumbcode run` would try.
+    """
+    adapters = router.get_adapters()
+    missing = []
+    for row in router.list_statuses(check_availability=True):
+        if row["is_available"] and not row["reason"]:
+            return ""  # at least one provider can run
+        reason = row["reason"]
+        adapter = adapters.get(row["name"])
+        if adapter is None or not ("not found on PATH" in reason or "not responding" in reason):
+            continue
+        if adapter.auto_approves and not router.config.allow_auto_approve:
+            continue  # manual only: a run never picks it, so installing it would not help
+        hint = "start it: `ollama serve`" if "not responding" in reason else f"install: {adapter.install_hint}"
+        missing.append(f"  {row['name']:<12} {'`' + adapter.command_name + '`':<11} {reason}; {hint}")
+    if not missing:
+        return ""  # nothing is missing; providers are cooling down, disabled or manual-only
+    return "\n".join(
+        [
+            "No provider CLI is ready. PlumbCode looked for these, in routing order:",
+            *missing,
+            "Install one and sign in to it once, then check with: plumbcode doctor",
+            "To see a handover without any provider: plumbcode demo",
+        ]
+    )
