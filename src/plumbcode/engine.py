@@ -205,7 +205,7 @@ class SessionEngine:
         checkpoint is returned as saved, plus the provider a `--run` would use."""
         checkpoint = self.store.load(session_id)
         wanted = provider_override or checkpoint.active_provider
-        selected = (wanted and self.router.eligible(wanted)) or None
+        selected = self.router.eligible(wanted) if wanted else None
         # A dry run reports an ineligible --provider as None rather than substituting another.
         if selected is None and not (provider_override and not persist):
             selected = self.router.select_next()
