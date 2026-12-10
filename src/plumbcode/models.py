@@ -80,8 +80,8 @@ class CommandOutcome(_Serializable):
             exit_code=data.get("exit_code"),
             status=data.get("status", ""),
             summary=data.get("summary", ""),
-            stdout_tail=data.get("stdout_tail", ""),
-            stderr_tail=data.get("stderr_tail", ""),
+            stdout_tail=data.get("stdout_tail") or "",
+            stderr_tail=data.get("stderr_tail") or "",
             timestamp=data.get("timestamp", ""),
         )
 

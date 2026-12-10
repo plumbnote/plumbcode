@@ -292,7 +292,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
     if args.provider:
         if args.provider not in engine.router.config.providers:
             return _unknown_provider(args.provider, engine.router.config)
-        if engine._provider_eligible(args.provider) is None:
+        if engine.router.eligible(args.provider) is None:
             # Never silently swap the provider the user asked for.
             return _fail(
                 f"Provider {args.provider!r} is not eligible (disabled, cooling down, or blocked by local-only mode). "
@@ -554,7 +554,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
 
     if provider_override and provider_override not in router.config.providers:
         return _unknown_provider(provider_override, router.config)
-    if provider_override and engine._provider_eligible(provider_override) is None:
+    if provider_override and engine.router.eligible(provider_override) is None:
         # Never silently swap the provider the user asked for.
         row = next(r for r in router.list_statuses() if r["name"] == provider_override) if (
             provider_override in router.config.provider_order
@@ -571,11 +571,11 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         return _fail(exc, code=2)
 
     run = getattr(args, "run", False)
-    if run and existing_cp.status == "completed":
+    if existing_cp.status == "completed":
         if getattr(args, "replay", False) or getattr(args, "interactive", False):
             print(render_handover_replay(existing_cp, use_color=use_color))
-        print(f"Session {existing_cp.session_id} is already completed; nothing was executed.")
-        return 0
+        print(f"Session {existing_cp.session_id} is already completed; nothing to resume.")
+        return EXIT_OK
     if run:
         refused = _require_trust(args, workspace, router.config)
         if refused is not None:
@@ -672,9 +672,8 @@ def _cmd_demo(args: argparse.Namespace) -> int:
             use_color=_use_color(args),
         )
     except ValueError as exc:
-        print(f"plumbcode demo: {exc}", file=sys.stderr)
-        return 2
-    return 0 if summary["ok"] else 1
+        return _fail(exc)
+    return EXIT_OK if summary["ok"] else EXIT_NEGATIVE
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:

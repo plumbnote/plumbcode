@@ -92,9 +92,10 @@ def parse_retry_after(text: str, now: datetime.datetime | None = None) -> int | 
     """Extract a retry-after duration in seconds from provider output, if present."""
     if not text:
         return None
+    now = now or datetime.datetime.now()
     match = _EPOCH_RE.search(text)
     if match:
-        remaining = int(match.group(1)) - int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        remaining = int(match.group(1)) - int(now.timestamp())
         if 0 < remaining <= MAX_COOLDOWN_SECONDS:
             return remaining
     match = _RETRY_AFTER_RE.search(text)
@@ -110,7 +111,7 @@ def parse_retry_after(text: str, now: datetime.datetime | None = None) -> int | 
             return math.ceil(min(total, MAX_COOLDOWN_SECONDS))
     match = _CLOCK_RE.search(text)
     if match:
-        return _seconds_until_clock(match, now or datetime.datetime.now())
+        return _seconds_until_clock(match, now)
     return None
 
 

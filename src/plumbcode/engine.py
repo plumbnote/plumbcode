@@ -25,7 +25,8 @@ def _tail(text: str, limit: int = 500) -> str:
     if len(text) <= limit:
         return text
     cut = text[-limit:]
-    return cut.split("\n", 1)[1] if "\n" in cut else cut
+    newline = cut.find("\n")
+    return cut[newline + 1:] if 0 <= newline < len(cut) - 1 else cut
 
 
 def _utc_now() -> str:
@@ -47,12 +48,6 @@ class SessionEngine:
         self.router = router or ProviderRouter(self.workspace_dir)
         self.ledger = ledger or LedgerStore(self.workspace_dir)
 
-    def _provider_eligible(self, name: str, now: datetime | None = None) -> ProviderConfig | None:
-        return self.router.eligible(name, now=now)
-
-    def _select_eligible(self, exclude: set[str] | None = None) -> ProviderConfig | None:
-        return self.router.select_next(exclude=exclude)
-
     def start_session(
         self,
         goal: str,
@@ -61,35 +56,22 @@ class SessionEngine:
         preferred_provider: str | None = None,
         next_action: str = "",
     ) -> Checkpoint:
-        provider: ProviderConfig | None = None
-        if preferred_provider:
-            provider = self._provider_eligible(preferred_provider)
-        if provider is None:
-            provider = self._select_eligible()
-
-        if provider is None:
-            checkpoint = self.store.create(
-                goal,
-                plan_steps,
-                acceptance_criteria,
-                active_provider=None,
-                next_action=next_action,
-            )
-            checkpoint.status = "paused"
-            checkpoint.pause_reason = "No eligible providers available"
-            self.store.save(checkpoint)
-            return checkpoint
-
+        provider = (preferred_provider and self.router.eligible(preferred_provider)) or self.router.select_next()
         checkpoint = self.store.create(
             goal,
             plan_steps,
             acceptance_criteria,
-            active_provider=provider.name,
+            active_provider=provider.name if provider else None,
             next_action=next_action,
         )
+        # Set even when paused: a later resume diffs against it.
         checkpoint.base_commit = head_commit(self.workspace_dir)
-        self.store.refresh_workspace(checkpoint)
-        self.store.save(checkpoint)
+        if provider is None:
+            checkpoint.status = "paused"
+            checkpoint.pause_reason = "No eligible providers available"
+            self.store.save(checkpoint)
+            return checkpoint
+        self.store.refresh_workspace(checkpoint)  # saves
         self.ledger.append(
             LedgerEntry(
                 timestamp=_utc_now(),
@@ -167,7 +149,7 @@ class SessionEngine:
         if mark_limited and from_provider:
             exclude.add(from_provider)
 
-        next_provider = self._select_eligible(exclude=exclude)
+        next_provider = self.router.select_next(exclude=exclude)
         to_name = next_provider.name if next_provider else None
 
         self._run_configured_hooks(
@@ -249,22 +231,22 @@ class SessionEngine:
         checkpoint = self.store.load(session_id)
         if not persist:
             if provider_override:
-                selected = self._provider_eligible(provider_override)
+                selected = self.router.eligible(provider_override)
             else:
                 selected = (
-                    self._provider_eligible(checkpoint.active_provider) if checkpoint.active_provider else None
-                ) or self._select_eligible()
+                    self.router.eligible(checkpoint.active_provider) if checkpoint.active_provider else None
+                ) or self.router.select_next()
             return checkpoint, selected, self.store.render_handover_brief(checkpoint)
         self.store.refresh_workspace(checkpoint)
 
         selected: ProviderConfig | None = None
         if provider_override:
-            selected = self._provider_eligible(provider_override)
+            selected = self.router.eligible(provider_override)
         elif checkpoint.active_provider:
-            selected = self._provider_eligible(checkpoint.active_provider)
+            selected = self.router.eligible(checkpoint.active_provider)
 
         if selected is None:
-            selected = self._select_eligible()
+            selected = self.router.select_next()
 
         if selected is not None:
             checkpoint.active_provider = selected.name
@@ -369,9 +351,9 @@ class SessionEngine:
             if (
                 not provider_name
                 or provider_name in unavailable_providers
-                or self._provider_eligible(provider_name) is None
+                or self.router.eligible(provider_name) is None
             ):
-                fallback = self._select_eligible(exclude=unavailable_providers)
+                fallback = self.router.select_next(exclude=unavailable_providers)
                 if fallback is None:
                     checkpoint.status = "paused"
                     checkpoint.pause_reason = (
@@ -400,7 +382,7 @@ class SessionEngine:
                 if not available:
                     unavailable_providers.add(provider_name)
                     skip_reason = f"Provider unavailable: {avail_reason or 'CLI not installed'}"
-                    next_provider = self._select_eligible(exclude=unavailable_providers)
+                    next_provider = self.router.select_next(exclude=unavailable_providers)
                     to_name = next_provider.name if next_provider else None
                     self._run_configured_hooks(
                         "pre_handover",

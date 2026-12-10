@@ -44,6 +44,19 @@ def _out(workspace_dir: Path, args: list[str], strip: bool = True) -> str:
     return result.stdout.strip() if strip else result.stdout.rstrip("\r\n")
 
 
+def _repo_filter_overrides(workspace_dir: Path) -> list[str]:
+    """`-c` overrides that switch off every filter driver the repository's own config defines.
+
+    `git status` and `git diff` run a `filter.<name>.clean` command from `.git/config` on files
+    matched by `.gitattributes`, so an untrusted archive could run anything. The user's own
+    global drivers (git-lfs) keep working. Reading config never runs a filter.
+    """
+    listing = _out(workspace_dir, ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."])
+    drivers = sorted({name.rsplit(".", 1)[0] for name in listing.splitlines() if name.count(".") >= 2})
+    off = ("clean=", "smudge=", "process=", "required=false")
+    return [arg for d in drivers for setting in off for arg in ("-c", f"{d}.{setting}")]
+
+
 def is_git_repo(workspace_dir: Path) -> bool:
     """True inside any work tree, including a subfolder of one."""
     return _out(Path(workspace_dir), ["rev-parse", "--is-inside-work-tree"]) == "true"
@@ -77,8 +90,9 @@ def capture_workspace_snapshot(
 
     snapshot.branch = current_branch(workspace_dir)
 
-    # Changed and untracked files (porcelain paths are relative to the repository root).
-    status_output = _out(workspace_dir, ["status", "--porcelain"], strip=False)
+    safe = _repo_filter_overrides(workspace_dir)
+    # Changed and untracked files under the workspace (porcelain paths are relative to the repository root).
+    status_output = _out(workspace_dir, [*safe, "status", "--porcelain", "--", "."], strip=False)
     for line in status_output.splitlines():
         if len(line) >= 3:
             status_code = line[:2]
@@ -94,9 +108,9 @@ def capture_workspace_snapshot(
         snapshot.commits_since_base = _out(workspace_dir, ["log", "--oneline", "-n", "50", f"{base}..HEAD"]).splitlines()
 
     no_drivers = ["--no-ext-diff", "--no-textconv"]
-    snapshot.diff_stat = _out(workspace_dir, ["diff", *no_drivers, "--stat", ref])
+    snapshot.diff_stat = _out(workspace_dir, [*safe, "diff", *no_drivers, "--stat", ref, "--", "."])
     # Secret-bearing files are listed by name above but their contents never enter a checkpoint.
-    full_diff = _out(workspace_dir, ["diff", *no_drivers, ref, "--", ".", *_SECRET_FILE_EXCLUDES])
+    full_diff = _out(workspace_dir, [*safe, "diff", *no_drivers, ref, "--", ".", *_SECRET_FILE_EXCLUDES])
     if len(full_diff) > max_diff_chars:
         snapshot.diff_excerpt = full_diff[:max_diff_chars] + "\n... (truncated)"
     else:
