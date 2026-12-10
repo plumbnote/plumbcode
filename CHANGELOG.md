@@ -40,7 +40,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 - CI runs Python 3.10 to 3.13 on Ubuntu and Windows and 3.12 on macOS, plus Ruff; GitHub Actions are pinned by commit SHA; release notes come from this file and releases carry `SHA256SUMS`. The package version is read from `plumbcode.__version__` only.
 - `plumbcode demo` runs its two simulated providers as real subprocesses through the same adapter pipeline as a provider CLI. They are named `simulated-*` everywhere, the second one refuses to act without the handed-over evidence, and the pass/fail evidence comes from PlumbCode's own test runs.
 - Project status is stated as beta; the PyPI classifier is `4 - Beta`.
-- Errors go to stderr with a next step. Exit codes: 0, 1 (not completed or not found), 2 (bad input or corrupt state), 130 (Ctrl+C).
+- Errors go to stderr with a next step. Exit codes are listed under "Upgrade notes" above.
 - Links, installers and package metadata point at `github.com/plumbnote/plumbcode`.
 - Removed unused imports; added `.gitleaks.toml` and a broader `.gitignore`.
 

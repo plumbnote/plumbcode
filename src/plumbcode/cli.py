@@ -39,7 +39,7 @@ from plumbcode.wizard import run_init_wizard
 EXIT_OK = 0
 EXIT_NEGATIVE = 1  # ran fine; the session did not complete, was unverified, or a check failed
 EXIT_USAGE = 2  # bad flags, bad or untrusted config, missing session, corrupt state
-EXIT_RUNTIME = 3  # provider CLI or git missing, I/O error, busy workspace, internal error
+EXIT_RUNTIME = 3  # no provider CLI could start, provider network failure, I/O error, busy workspace, internal error
 EXIT_INTERRUPTED = 130
 
 
@@ -756,9 +756,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Try it:  plumbcode demo        (simulated providers, no accounts)\n"
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
-            "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified), "
+            "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified) or doctor found a problem, "
             "2 bad input, config or untrusted config, no session, corrupt state; "
-            "3 provider CLI/git missing, I/O error, busy workspace; 130 interrupted."
+            "3 no provider CLI could start, provider network failure, I/O error, busy workspace; 130 interrupted."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
