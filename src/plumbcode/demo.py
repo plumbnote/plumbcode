@@ -188,6 +188,7 @@ def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool, ke
         print(f"Kept at: {kept_at}   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
     else:
         print("Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)")
+    print("Next: in your own Git repo, run `plumbcode doctor` to see which provider CLIs are ready.")
 
 
 def run_demo(

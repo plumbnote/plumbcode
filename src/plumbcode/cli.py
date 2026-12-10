@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -13,7 +14,7 @@ from plumbcode import __version__
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
-from plumbcode.checkpoint import WorkspaceBusyError
+from plumbcode.checkpoint import WorkspaceBusyError, workspace_lock
 from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
 from plumbcode.git_utils import is_git_repo
 from plumbcode.ledger import LedgerStore
@@ -141,17 +142,13 @@ def _cmd_trust(args: argparse.Namespace) -> int:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
-    if args.wizard:
-        if args.order or args.local_only:
-            return _fail("--wizard asks for these settings; drop --order/--local-only.", 2)
-        existing = workspace / ".plumbcode" / "config.json"
-        if existing.exists() and not args.force:
-            return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
-        return _cmd_wizard(args)
-
+    if args.wizard and (args.order or args.local_only):
+        return _fail("--wizard asks for these settings; drop --order/--local-only.", 2)
     existing = workspace / ".plumbcode" / "config.json"
     if existing.exists() and not args.force:
         return _fail(f"PlumbCode config already exists at {existing} (use --force to replace).")
+    if args.wizard:
+        return _cmd_wizard(args)
 
     config = ProjectConfig.default()
     if args.order:
@@ -292,7 +289,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
     if args.provider:
         if args.provider not in engine.router.config.providers:
             return _unknown_provider(args.provider, engine.router.config)
-        if engine._provider_eligible(args.provider) is None:
+        if engine.router.eligible(args.provider) is None:
             # Never silently swap the provider the user asked for.
             return _fail(
                 f"Provider {args.provider!r} is not eligible (disabled, cooling down, or blocked by local-only mode). "
@@ -321,10 +318,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
 def _cmd_checkpoint(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     if args.brief:
         print(clean_multiline(store.render_handover_brief(checkpoint)))
@@ -382,10 +376,7 @@ def _cmd_checkpoint(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     payload = {
         "session_id": checkpoint.session_id,
@@ -409,10 +400,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 def _cmd_timeline(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
-    try:
-        checkpoint = store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = store.load(args.session)
 
     if args.json:
         payload = {
@@ -554,7 +542,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
 
     if provider_override and provider_override not in router.config.providers:
         return _unknown_provider(provider_override, router.config)
-    if provider_override and engine._provider_eligible(provider_override) is None:
+    if provider_override and engine.router.eligible(provider_override) is None:
         # Never silently swap the provider the user asked for.
         row = next(r for r in router.list_statuses() if r["name"] == provider_override) if (
             provider_override in router.config.provider_order
@@ -565,56 +553,57 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             2,
         )
 
-    try:
-        existing_cp = engine.store.load(session_id)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    existing_cp = engine.store.load(session_id)
 
     run = getattr(args, "run", False)
-    if run and existing_cp.status == "completed":
+    if existing_cp.status == "completed":
         if getattr(args, "replay", False) or getattr(args, "interactive", False):
             print(render_handover_replay(existing_cp, use_color=use_color))
-        print(f"Session {existing_cp.session_id} is already completed; nothing was executed.")
-        return 0
+        print(f"Session {existing_cp.session_id} is already completed; nothing to resume.")
+        return EXIT_OK
     if run:
         refused = _require_trust(args, workspace, router.config)
         if refused is not None:
             return refused
 
-    # Without --run this only shows the brief: the saved session is left untouched.
-    checkpoint, provider, brief = engine.resume_session(
-        session_id=existing_cp.session_id,
-        provider_override=provider_override,
-        persist=run,
-    )
+    # --run saves the re-checked session, so take the run lock before that save.
+    with workspace_lock(workspace) if run else contextlib.nullcontext():
+        # Without --run this only shows the brief: the saved session is left untouched.
+        checkpoint, provider, brief = engine.resume_session(
+            session_id=existing_cp.session_id,
+            provider_override=provider_override,
+            persist=run,
+        )
 
-    if getattr(args, "replay", False) or getattr(args, "interactive", False):
-        print(render_handover_replay(checkpoint, use_color=use_color))
-        print("")
+        if getattr(args, "replay", False) or getattr(args, "interactive", False):
+            print(render_handover_replay(checkpoint, use_color=use_color))
+            print("")
 
-    if provider:
-        if run:
-            print(f"Resumed with provider {provider.name}")
-            on_event = (
-                (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
-                if getattr(args, "stream", False)
-                else None
-            )
-            final_cp, event_log = engine.run_with_handover(
-                checkpoint,
-                router.get_adapters(),
-                max_handovers=getattr(args, "max_handovers", 4),
-                on_event=on_event,
-            )
-            print(render_handover_timeline(final_cp, use_color=use_color))
-            if final_cp.pause_reason == ALL_UNAVAILABLE:
-                _print_setup_help(router)
-            return _session_exit_code(final_cp, event_log)
-        print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
-        print(clean_multiline(brief))
-    else:
-        print(f"Session remains paused: {checkpoint.pause_reason}")
-    return EXIT_OK if provider else EXIT_NEGATIVE
+        if provider:
+            if run:
+                print(f"Resumed with provider {provider.name}")
+                final_cp, event_log = engine.run_with_handover(
+                    checkpoint,
+                    router.get_adapters(),
+                    max_handovers=getattr(args, "max_handovers", 4),
+                    on_event=_stream_printer(args.stream, use_color),
+                )
+                print(render_handover_timeline(final_cp, use_color=use_color))
+                if final_cp.pause_reason == ALL_UNAVAILABLE:
+                    _print_setup_help(router)
+                return _session_exit_code(final_cp, event_log)
+            print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
+            print(clean_multiline(brief))
+        else:
+            print(f"Session remains paused: {checkpoint.pause_reason}")
+        return EXIT_OK if provider else EXIT_NEGATIVE
+
+
+def _stream_printer(enabled: bool, use_color: bool):
+    """`--stream`: print each run event as it happens (None = stay quiet)."""
+    if not enabled:
+        return None
+    return lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True)
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -622,40 +611,33 @@ def _cmd_run(args: argparse.Namespace) -> int:
     router = ProviderRouter(workspace)
     engine = SessionEngine(workspace, router=router)
     use_color = _use_color(args)
-    try:
-        checkpoint = engine.store.load(args.session)
-    except FileNotFoundError as exc:
-        return _fail(exc, code=2)
+    checkpoint = engine.store.load(args.session)
     refused = _require_trust(args, workspace, router.config)
     if refused is not None:
         return refused
 
-    # run_with_handover trusts the stored provider, so re-check eligibility here:
-    # local-only mode, enabled flags, or cooldowns may have changed since.
-    if checkpoint.status == "active":
-        checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
+    with workspace_lock(workspace):  # before the re-check below saves the session
+        # run_with_handover trusts the stored provider, so re-check eligibility here:
+        # local-only mode, enabled flags, or cooldowns may have changed since.
+        if checkpoint.status == "active":
+            checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
 
-    if checkpoint.status != "active":
-        hint = f"Session is {checkpoint.status}; nothing was executed."
-        if checkpoint.status == "paused":
-            hint += " Verify the workspace, then use `plumbcode resume`."
-        print(hint, file=sys.stderr)
+        if checkpoint.status != "active":
+            hint = f"Session is {checkpoint.status}; nothing was executed."
+            if checkpoint.status == "paused":
+                hint += " Verify the workspace, then use `plumbcode resume`."
+            print(hint, file=sys.stderr)
 
-    on_event = (
-        (lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True))
-        if (not args.json and getattr(args, "stream", False))
-        else None
-    )
-    final_cp, event_log = engine.run_with_handover(
-        checkpoint,
-        router.get_adapters(),
-        max_handovers=args.max_handovers,
-        on_event=on_event,
-    )
-    if args.json:
-        print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
-    else:
-        print(render_handover_timeline(final_cp, use_color=use_color))
+        final_cp, event_log = engine.run_with_handover(
+            checkpoint,
+            router.get_adapters(),
+            max_handovers=args.max_handovers,
+            on_event=_stream_printer(args.stream and not args.json, use_color),
+        )
+        if args.json:
+            print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
+        else:
+            print(render_handover_timeline(final_cp, use_color=use_color))
     if final_cp.pause_reason == ALL_UNAVAILABLE:
         _print_setup_help(router)
     return _session_exit_code(final_cp, event_log)
@@ -672,9 +654,8 @@ def _cmd_demo(args: argparse.Namespace) -> int:
             use_color=_use_color(args),
         )
     except ValueError as exc:
-        print(f"plumbcode demo: {exc}", file=sys.stderr)
-        return 2
-    return 0 if summary["ok"] else 1
+        return _fail(exc)
+    return EXIT_OK if summary["ok"] else EXIT_NEGATIVE
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:

@@ -132,14 +132,25 @@ def ensure_state_dir(workspace_dir: Path) -> Path:
     return state_dir
 
 
+def _utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
 class WorkspaceBusyError(RuntimeError):
     """Another PlumbCode run holds this workspace."""
+
+
+_HELD_LOCKS: set[Path] = set()
 
 
 @contextlib.contextmanager
 def workspace_lock(workspace_dir: Path):
     """Exclusive per-workspace run lock. The OS drops it when the process dies, so it never goes stale."""
     path = refuse_redirect(ensure_state_dir(workspace_dir) / "run.lock", workspace_dir)
+    key = path.resolve()
+    if key in _HELD_LOCKS:  # already ours (the CLI locks before re-checking the session, then runs it)
+        yield
+        return
     handle = open(path, "a+b")
     try:
         handle.seek(0)
@@ -156,9 +167,11 @@ def workspace_lock(workspace_dir: Path):
         raise WorkspaceBusyError(
             f"Another `plumbcode run` is already running in {workspace_dir}; wait for it to finish."
         ) from None
+    _HELD_LOCKS.add(key)
     try:
         yield
     finally:
+        _HELD_LOCKS.discard(key)
         try:
             handle.seek(0)
             if os.name == "nt":
@@ -245,7 +258,7 @@ class CheckpointStore:
         session_id: str | None = None,
     ) -> Checkpoint:
         """Create a new checkpoint."""
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now = _utc_now()
         if session_id is None:
             session_id = now.replace(":", "-").replace(".", "-")
 
@@ -275,9 +288,7 @@ class CheckpointStore:
     def save(self, checkpoint: Checkpoint) -> Path:
         """Atomically save a secret-redacted checkpoint to disk and update latest pointer."""
         _sanitize_checkpoint(checkpoint)
-        checkpoint.updated_at = datetime.datetime.now(
-            datetime.timezone.utc
-        ).isoformat()
+        checkpoint.updated_at = _utc_now()
         path = self._path_for(checkpoint.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(path, json.dumps(checkpoint.to_dict(), indent=2))
@@ -340,22 +351,14 @@ class CheckpointStore:
         from .git_utils import capture_workspace_snapshot
 
         snapshot = capture_workspace_snapshot(self.workspace_dir, base=checkpoint.base_commit)
-        snapshot.captured_at = datetime.datetime.now(
-            datetime.timezone.utc
-        ).isoformat()
+        snapshot.captured_at = _utc_now()
         checkpoint.workspace = snapshot
-        checkpoint.updated_at = datetime.datetime.now(
-            datetime.timezone.utc
-        ).isoformat()
         self.save(checkpoint)
         return checkpoint
 
     def record_command(self, checkpoint: Checkpoint, outcome: CommandOutcome) -> Checkpoint:
         """Record a command outcome in the checkpoint."""
         checkpoint.command_outcomes.append(outcome)
-        checkpoint.updated_at = datetime.datetime.now(
-            datetime.timezone.utc
-        ).isoformat()
         self.save(checkpoint)
         return checkpoint
 
@@ -365,9 +368,6 @@ class CheckpointStore:
             if step.id == step_id:
                 step.status = status
                 break
-        checkpoint.updated_at = datetime.datetime.now(
-            datetime.timezone.utc
-        ).isoformat()
         self.save(checkpoint)
         return checkpoint
 
@@ -387,109 +387,70 @@ class CheckpointStore:
 
     def render_handover_brief(self, checkpoint: Checkpoint) -> str:
         """Render a markdown/text handover brief for the checkpoint."""
-        lines: list[str] = []
-        lines.append("# PlumbCode Handover Brief")
-        lines.append("")
-        lines.append(f"Session: {checkpoint.session_id}")
-        lines.append(f"Status: {checkpoint.status}")
-        lines.append(f"Created: {checkpoint.created_at}")
-        lines.append(f"Updated: {checkpoint.updated_at}")
-        lines.append("")
-        if checkpoint.pause_reason:
-            lines.append(f"**Paused:** {checkpoint.pause_reason}")
-            lines.append("")
-        lines.append("## Goal")
-        lines.append(checkpoint.goal)
-        lines.append("")
-        lines.append("## Acceptance Criteria")
-        if checkpoint.acceptance_criteria:
-            for criterion in checkpoint.acceptance_criteria:
-                lines.append(f"- {criterion}")
-        else:
-            lines.append("(none)")
-        lines.append("")
-        lines.append("## Active Provider")
-        lines.append(checkpoint.active_provider or "(none)")
-        lines.append("")
-        lines.append("## Next Action")
-        lines.append(checkpoint.next_action or "(none)")
-        lines.append("")
-        lines.append("## Plan Progress")
-        total = len(checkpoint.plan)
-        completed = sum(1 for s in checkpoint.plan if s.status == "completed")
-        for step in checkpoint.plan:
-            lines.append(f"- [{step.id}] {step.description} — {step.status}")
-        lines.append(f"Total: {completed}/{total} completed")
-        lines.append("")
-        lines.append("## Workspace & Edits")
+
+        def section(title: str, items: list[str]) -> list[str]:
+            return [f"## {title}", *([f"- {item}" for item in items] or ["(none)"]), ""]
+
         workspace = checkpoint.workspace
-        lines.append(f"Branch: {workspace.branch}")
-        if workspace.changed_files:
-            lines.append("Changed files:")
-            for f in workspace.changed_files:
-                lines.append(f"  - {f}")
-        else:
-            lines.append("Changed files: (none)")
-        if workspace.untracked_files:
-            lines.append("Untracked files:")
-            for f in workspace.untracked_files:
-                lines.append(f"  - {f}")
-        else:
-            lines.append("Untracked files: (none)")
+        completed = sum(1 for s in checkpoint.plan if s.status == "completed")
+        lines = [
+            "# PlumbCode Handover Brief",
+            "",
+            f"Session: {checkpoint.session_id}",
+            f"Status: {checkpoint.status}",
+            f"Created: {checkpoint.created_at}",
+            f"Updated: {checkpoint.updated_at}",
+            "",
+        ]
+        if checkpoint.pause_reason:
+            lines += [f"**Paused:** {checkpoint.pause_reason}", ""]
+        lines += ["## Goal", checkpoint.goal, ""]
+        lines += section("Acceptance Criteria", checkpoint.acceptance_criteria)
+        lines += ["## Active Provider", checkpoint.active_provider or "(none)", ""]
+        lines += ["## Next Action", checkpoint.next_action or "(none)", ""]
+        lines += ["## Plan Progress"]
+        lines += [f"- [{step.id}] {step.description} — {step.status}" for step in checkpoint.plan]
+        lines += [f"Total: {completed}/{len(checkpoint.plan)} completed", ""]
+        lines += ["## Workspace & Edits", f"Branch: {workspace.branch}"]
+        for label, files in (("Changed files", workspace.changed_files), ("Untracked files", workspace.untracked_files)):
+            lines += [f"{label}:", *(f"  - {f}" for f in files)] if files else [f"{label}: (none)"]
         if workspace.commits_since_base:
             lines.append(f"Commits since the session started ({checkpoint.base_commit[:12]}):")
-            for commit in workspace.commits_since_base:
-                lines.append(f"  - {commit}")
+            lines += [f"  - {commit}" for commit in workspace.commits_since_base]
         against = (
             f"the session's base commit {checkpoint.base_commit[:12]}" if checkpoint.base_commit else "HEAD"
         )
         if workspace.diff_stat:
-            lines.append(f"Diff stat (against {against}; staged, unstaged and committed):")
-            lines.append(workspace.diff_stat)
+            lines += [f"Diff stat (against {against}; staged, unstaged and committed):", workspace.diff_stat]
         if workspace.diff_excerpt:
-            lines.append(f"Diff against {against} (secret files excluded, long diffs truncated):")
-            lines.append("```diff")
-            lines.append(workspace.diff_excerpt)
-            lines.append("```")
-        lines.append("")
-        lines.append("## Evidence / Command Outcomes")
-        if checkpoint.command_outcomes:
-            for outcome in checkpoint.command_outcomes:
-                flag = ""
-                if outcome.status in ("interrupted", "unknown"):
-                    flag = " ⚠️ verify before retrying"
-                # Same short form as the timeline: no absolute interpreter path (user name) in the brief.
-                lines.append(f"- `{_short_command(outcome.command)}` → {outcome.status}{flag}")
-                if outcome.summary:
-                    lines.append(f"  Summary: {outcome.summary}")
-                for label, tail in (("stdout", outcome.stdout_tail), ("stderr", outcome.stderr_tail)):
-                    if tail.strip():
-                        lines.append(f"  {label}:")
-                        lines.extend(f"    {ln}" for ln in tail.strip("\n").splitlines())
-        else:
+            lines += [
+                f"Diff against {against} (secret files excluded, long diffs truncated):",
+                "```diff",
+                workspace.diff_excerpt,
+                "```",
+            ]
+        lines += ["", "## Evidence / Command Outcomes"]
+        for outcome in checkpoint.command_outcomes:
+            flag = " ⚠️ verify before retrying" if outcome.status in ("interrupted", "unknown") else ""
+            # Same short form as the timeline: no absolute interpreter path (user name) in the brief.
+            lines.append(f"- `{_short_command(outcome.command)}` → {outcome.status}{flag}")
+            if outcome.summary:
+                lines.append(f"  Summary: {outcome.summary}")
+            for label, tail in (("stdout", outcome.stdout_tail), ("stderr", outcome.stderr_tail)):
+                if tail.strip():
+                    lines.append(f"  {label}:")
+                    lines.extend(f"    {ln}" for ln in tail.strip("\n").splitlines())
+        if not checkpoint.command_outcomes:
             lines.append("(none)")
         lines.append("")
-        lines.append("## Decisions")
-        if checkpoint.decisions:
-            for decision in checkpoint.decisions:
-                lines.append(f"- {decision}")
-        else:
-            lines.append("(none)")
-        lines.append("")
-        lines.append("## Open Questions")
-        if checkpoint.open_questions:
-            for question in checkpoint.open_questions:
-                lines.append(f"- {question}")
-        else:
-            lines.append("(none)")
-        lines.append("")
+        lines += section("Decisions", checkpoint.decisions)
+        lines += section("Open Questions", checkpoint.open_questions)
         if self.has_interrupted_commands(checkpoint):
-            lines.append("## ⚠️ Verification Required")
-            lines.append(
-                "Some commands had interrupted or unknown results. "
-                "Verify their state before retrying."
-            )
-            lines.append("")
+            lines += [
+                "## ⚠️ Verification Required",
+                "Some commands had interrupted or unknown results. Verify their state before retrying.",
+                "",
+            ]
 
         # Checkpoints are redacted on save; redact again here so a brief rendered from an
         # unsaved checkpoint can never carry a secret to the next provider.
