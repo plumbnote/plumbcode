@@ -15,6 +15,8 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Added
 
+- When no provider CLI is ready, `doctor`, `start` and `run`/`resume --run` (exit 3) list the CLIs PlumbCode looked for on `PATH`, in routing order, with an install command or link for each, and point to `plumbcode demo`.
+- `plumbcode <command> --help` now describes the command, not only its flags.
 - Trust gate for executable config: `command`, `extra_args`, `verify_command`, `hooks` and `allow_auto_approve` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.
 - `plumbcode config --timeout PROVIDER SECONDS`; the default provider timeout is now 2 hours (0 means no limit).
 - `ProjectConfig.allow_auto_approve`: adapters that approve their own tool calls (kimi) are used only for an explicit `--provider` unless you opt in.
@@ -29,6 +31,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Changed
 
+- `plumbcode providers` without `--check` shows `[ENABLED]` instead of `[READY]`, because availability was not probed. `--json` rows gain `"checked"`.
 - A provider that exits 0 without a `verify_command` is recorded as `unverified`, not `completed`, and no plan steps are ticked. Configure `verify_command` to get `completed`.
 - The handover diff is taken against the commit the session started from, so work an agent committed is included.
 - "Local only" is decided by the adapter (and, for Ollama, a loopback host and a non-cloud model), not by a config flag.

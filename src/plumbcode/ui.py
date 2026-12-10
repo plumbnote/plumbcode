@@ -43,6 +43,7 @@ _ASCII_GLYPHS = {
 
 _BADGE_TONES = {
     "READY": _GREEN,
+    "ENABLED": _DIM,
     "ACTIVE": _GREEN,
     "COMPLETED": _GREEN,
     "COMPLETED (UNVERIFIED)": _YELLOW,
@@ -197,7 +198,8 @@ def _provider_status(row: dict, local_only: bool) -> str:
         return "COOLDOWN"
     if not row.get("is_available", True):
         return "UNAVAILABLE"
-    return "READY"
+    # Not probed (`providers` without --check): enabled is all we know, so do not claim READY.
+    return "ENABLED" if row.get("checked") is False else "READY"
 
 
 def render_providers_table(

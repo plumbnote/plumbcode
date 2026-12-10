@@ -74,6 +74,8 @@ plumbcode demo            # end-to-end handover with simulated providers, about 
 plumbcode history         # every session in this workspace
 ```
 
+No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
+
 From source instead (for development):
 
 ```bash
@@ -193,7 +195,7 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode wizard` | Interactive setup wizard with PlumbCenter `~/.plumbnote/providers.json` detection |
 | `plumbcode config` | View or update provider order, `local_only`, enable/disable, `--verify COMMAND`, `--timeout PROVIDER SECONDS`, `--cooldown` / `--clear-cooldown` |
 | `plumbcode trust` | Review and approve the commands a workspace's config runs (`--revoke` to forget) |
-| `plumbcode providers` | Render structured provider table with readiness, cooldowns, and `--check` live probes |
+| `plumbcode providers` | Render structured provider table with cooldowns; without `--check` an enabled provider shows `[ENABLED]` (not probed), with `--check` `[READY]` or `[UNAVAILABLE]` |
 | `plumbcode start` | Start a new session with goal, plan steps, and acceptance criteria |
 | `plumbcode checkpoint` | Inspect, render handover brief (`--brief`), or update steps, decisions, and command outcomes |
 | `plumbcode status` | Render structured session status panel with plan progress bar |
