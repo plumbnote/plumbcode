@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="771" height="383" viewBox="0 0 771 383" role="img" aria-label="plumbcode timeline">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode timeline</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0" font-weight="bold">Handover timeline</text>
+<text x="16.0" y="63" fill="#8d919b">Session 2026-12-13T13-27-54-938638+00-00</text>
+<text x="16.0" y="82" fill="#ecedf0">Goal: Fix CSV parser dropping the final row when input has no trailing newline</text>
+<text x="16.0" y="120" fill="#8d919b">  ● Start ─► </text>
+<text x="125.2" y="120" fill="#ecedf0" font-weight="bold">simulated-claude-code</text>
+<text x="16.0" y="139" fill="#8d919b">  ├─ [2026-12-13 14:27:56]</text>
+<text x="234.4" y="139" fill="#ecedf0"> </text>
+<rect x="242.8" y="125" width="67.2" height="19" rx="3" fill="#2e1a19"/>
+<text x="242.8" y="139" fill="#f2766b" font-weight="bold"> Failed </text>
+<text x="310.0" y="139" fill="#ecedf0"> simulated-claude-code (scripted demo agent: limited)</text>
+<text x="16.0" y="158" fill="#8d919b">  │    </text>
+<text x="74.8" y="158" fill="#ecedf0">Usage limit reached</text>
+<text x="16.0" y="177" fill="#8d919b">  ├─ [2026-12-13 14:27:57]</text>
+<text x="234.4" y="177" fill="#ecedf0"> </text>
+<rect x="242.8" y="163" width="67.2" height="19" rx="3" fill="#2e1a19"/>
+<text x="242.8" y="177" fill="#f2766b" font-weight="bold"> Failed </text>
+<text x="310.0" y="177" fill="#ecedf0"> python.exe -m unittest -q tests/test_csv.py</text>
+<text x="16.0" y="196" fill="#8d919b">  │    </text>
+<text x="74.8" y="196" fill="#ecedf0">[verify] AssertionError: 1 != 2 : expected 2 rows, got 1</text>
+<text x="16.0" y="215" fill="#8d919b">  ├─ [2026-12-13 14:27:58]</text>
+<text x="234.4" y="215" fill="#ecedf0"> Handover </text>
+<text x="318.4" y="215" fill="#e3b341" font-weight="bold">simulated-claude-code → simulated-codex</text>
+<text x="16.0" y="234" fill="#8d919b">  │    </text>
+<text x="74.8" y="234" fill="#ecedf0">Reason: Usage limit reached</text>
+<text x="16.0" y="253" fill="#8d919b">  │    </text>
+<text x="74.8" y="253" fill="#ecedf0">Cooldown: 15m 0s</text>
+<text x="16.0" y="272" fill="#8d919b">  ├─ [2026-12-13 14:27:59]</text>
+<text x="234.4" y="272" fill="#ecedf0"> </text>
+<rect x="242.8" y="258" width="67.2" height="19" rx="3" fill="#14271e"/>
+<text x="242.8" y="272" fill="#4cc38a" font-weight="bold"> Passed </text>
+<text x="310.0" y="272" fill="#ecedf0"> simulated-codex (scripted demo agent: finisher)</text>
+<text x="16.0" y="291" fill="#8d919b">  │    </text>
+<text x="74.8" y="291" fill="#ecedf0">simulated-codex completed successfully</text>
+<text x="16.0" y="310" fill="#8d919b">  ├─ [2026-12-13 14:28:01]</text>
+<text x="234.4" y="310" fill="#ecedf0"> </text>
+<rect x="242.8" y="296" width="67.2" height="19" rx="3" fill="#14271e"/>
+<text x="242.8" y="310" fill="#4cc38a" font-weight="bold"> Passed </text>
+<text x="310.0" y="310" fill="#ecedf0"> python.exe -m unittest -q tests/test_csv.py</text>
+<text x="16.0" y="329" fill="#8d919b">  │    </text>
+<text x="74.8" y="329" fill="#ecedf0">[verify] OK</text>
+<text x="16.0" y="348" fill="#8d919b">  └─</text>
+<text x="49.6" y="348" fill="#ecedf0"> Current: </text>
+<rect x="133.6" y="334" width="92.4" height="19" rx="3" fill="#14271e"/>
+<text x="133.6" y="348" fill="#4cc38a" font-weight="bold"> Completed </text>
+<text x="226.0" y="348" fill="#ecedf0"> @ </text>
+<text x="251.2" y="348" fill="#a5b4fc">simulated-codex</text>
+</g>
+</svg>

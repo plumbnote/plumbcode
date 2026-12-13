@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="729" height="459" viewBox="0 0 729 459" role="img" aria-label="plumbcode status">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode status</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0" font-weight="bold">Session</text>
+<text x="16.0" y="63" fill="#ecedf0">  ID:        </text>
+<text x="125.2" y="63" fill="#8d919b">2026-12-13T13-27-54-938638+00-00</text>
+<text x="16.0" y="82" fill="#ecedf0">  Status:    </text>
+<rect x="125.2" y="68" width="92.4" height="19" rx="3" fill="#14271e"/>
+<text x="125.2" y="82" fill="#4cc38a" font-weight="bold"> Completed </text>
+<text x="16.0" y="101" fill="#ecedf0">  Provider:  </text>
+<text x="125.2" y="101" fill="#a5b4fc">simulated-codex</text>
+<text x="16.0" y="120" fill="#ecedf0">  Handovers: 1</text>
+<text x="16.0" y="158" fill="#ecedf0" font-weight="bold">Goal</text>
+<text x="16.0" y="177" fill="#ecedf0">  Fix CSV parser dropping the final row when input has no trailing newline</text>
+<text x="16.0" y="215" fill="#ecedf0" font-weight="bold">Plan</text>
+<text x="16.0" y="234" fill="#ecedf0">  </text>
+<text x="32.8" y="234" fill="#4cc38a">████████████████████████</text>
+<text x="234.4" y="234" fill="#ecedf0"> 3/3</text>
+<text x="16.0" y="253" fill="#ecedf0">  </text>
+<text x="32.8" y="253" fill="#4cc38a">✓</text>
+<text x="41.2" y="253" fill="#ecedf0"> </text>
+<text x="49.6" y="253" fill="#8d919b">[step-0]</text>
+<text x="116.8" y="253" fill="#ecedf0"> Reproduce failing regression for final row without newline </text>
+<text x="620.8" y="253" fill="#8d919b">(completed)</text>
+<text x="16.0" y="272" fill="#ecedf0">  </text>
+<text x="32.8" y="272" fill="#4cc38a">✓</text>
+<text x="41.2" y="272" fill="#ecedf0"> </text>
+<text x="49.6" y="272" fill="#8d919b">[step-1]</text>
+<text x="116.8" y="272" fill="#ecedf0"> Fix EOF flush in src/csv_reader.py </text>
+<text x="419.2" y="272" fill="#8d919b">(completed)</text>
+<text x="16.0" y="291" fill="#ecedf0">  </text>
+<text x="32.8" y="291" fill="#4cc38a">✓</text>
+<text x="41.2" y="291" fill="#ecedf0"> </text>
+<text x="49.6" y="291" fill="#8d919b">[step-2]</text>
+<text x="116.8" y="291" fill="#ecedf0"> Run full parser test suite </text>
+<text x="352.0" y="291" fill="#8d919b">(completed)</text>
+<text x="16.0" y="329" fill="#ecedf0" font-weight="bold">Workspace</text>
+<text x="16.0" y="348" fill="#ecedf0">  Branch:        fix/csv-eof</text>
+<text x="16.0" y="367" fill="#ecedf0">  Changed files: 2</text>
+<text x="16.0" y="405" fill="#ecedf0" font-weight="bold">Next action</text>
+<text x="16.0" y="424" fill="#ecedf0">  </text>
+<text x="32.8" y="424" fill="#a5b4fc">Run the full parser suite.</text>
+</g>
+</svg>

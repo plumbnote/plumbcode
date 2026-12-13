@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="193" viewBox="0 0 704 193" role="img" aria-label="plumbcode providers">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode providers</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0" font-weight="bold">PlumbCode providers</text>
+<text x="16.0" y="63" fill="#b6b9c1" font-weight="bold">Order</text>
+<text x="58.0" y="63" fill="#ecedf0"> </text>
+<text x="66.4" y="63" fill="#8d919b">│</text>
+<text x="74.8" y="63" fill="#ecedf0"> </text>
+<text x="83.2" y="63" fill="#b6b9c1" font-weight="bold">Provider</text>
+<text x="150.4" y="63" fill="#ecedf0">              </text>
+<text x="268.0" y="63" fill="#8d919b">│</text>
+<text x="276.4" y="63" fill="#ecedf0"> </text>
+<text x="284.8" y="63" fill="#b6b9c1" font-weight="bold">Type</text>
+<text x="318.4" y="63" fill="#ecedf0">  </text>
+<text x="335.2" y="63" fill="#8d919b">│</text>
+<text x="343.6" y="63" fill="#ecedf0"> </text>
+<text x="352.0" y="63" fill="#b6b9c1" font-weight="bold">Status</text>
+<text x="402.4" y="63" fill="#ecedf0">     </text>
+<text x="444.4" y="63" fill="#8d919b">│</text>
+<text x="452.8" y="63" fill="#ecedf0"> </text>
+<text x="461.2" y="63" fill="#b6b9c1" font-weight="bold">Cooldown</text>
+<text x="528.4" y="63" fill="#ecedf0"> </text>
+<text x="536.8" y="63" fill="#8d919b">│</text>
+<text x="545.2" y="63" fill="#ecedf0"> </text>
+<text x="553.6" y="63" fill="#b6b9c1" font-weight="bold">Capabilities</text>
+<text x="16.0" y="82" fill="#8d919b">──────┼───────────────────────┼───────┼────────────┼──────────┼─────────────────</text>
+<text x="16.0" y="101" fill="#ecedf0">1     </text>
+<text x="66.4" y="101" fill="#8d919b">│</text>
+<text x="74.8" y="101" fill="#ecedf0"> simulated-claude-code </text>
+<text x="268.0" y="101" fill="#8d919b">│</text>
+<text x="276.4" y="101" fill="#ecedf0"> Cloud </text>
+<text x="335.2" y="101" fill="#8d919b">│</text>
+<text x="343.6" y="101" fill="#ecedf0"> </text>
+<rect x="352.0" y="87" width="84.0" height="19" rx="3" fill="#2b2413"/>
+<text x="352.0" y="101" fill="#e3b341" font-weight="bold"> Cooldown </text>
+<text x="436.0" y="101" fill="#ecedf0"> </text>
+<text x="444.4" y="101" fill="#8d919b">│</text>
+<text x="452.8" y="101" fill="#ecedf0"> 14m 54s  </text>
+<text x="536.8" y="101" fill="#8d919b">│</text>
+<text x="545.2" y="101" fill="#ecedf0"> code, edit, test</text>
+<text x="16.0" y="120" fill="#ecedf0">2     </text>
+<text x="66.4" y="120" fill="#8d919b">│</text>
+<text x="74.8" y="120" fill="#ecedf0"> simulated-codex       </text>
+<text x="268.0" y="120" fill="#8d919b">│</text>
+<text x="276.4" y="120" fill="#ecedf0"> Cloud </text>
+<text x="335.2" y="120" fill="#8d919b">│</text>
+<text x="343.6" y="120" fill="#ecedf0"> </text>
+<rect x="352.0" y="106" width="75.6" height="19" rx="3" fill="#23252c"/>
+<text x="352.0" y="120" fill="#9a9ea8" font-weight="bold"> Enabled </text>
+<text x="427.6" y="120" fill="#ecedf0">  </text>
+<text x="444.4" y="120" fill="#8d919b">│</text>
+<text x="452.8" y="120" fill="#ecedf0"> —        </text>
+<text x="536.8" y="120" fill="#8d919b">│</text>
+<text x="545.2" y="120" fill="#ecedf0"> code, edit, test</text>
+<text x="16.0" y="139" fill="#ecedf0">3     </text>
+<text x="66.4" y="139" fill="#8d919b">│</text>
+<text x="74.8" y="139" fill="#ecedf0"> simulated-ollama      </text>
+<text x="268.0" y="139" fill="#8d919b">│</text>
+<text x="276.4" y="139" fill="#ecedf0"> Cloud </text>
+<text x="335.2" y="139" fill="#8d919b">│</text>
+<text x="343.6" y="139" fill="#ecedf0"> </text>
+<rect x="352.0" y="125" width="75.6" height="19" rx="3" fill="#23252c"/>
+<text x="352.0" y="139" fill="#9a9ea8" font-weight="bold"> Enabled </text>
+<text x="427.6" y="139" fill="#ecedf0">  </text>
+<text x="444.4" y="139" fill="#8d919b">│</text>
+<text x="452.8" y="139" fill="#ecedf0"> —        </text>
+<text x="536.8" y="139" fill="#8d919b">│</text>
+<text x="545.2" y="139" fill="#ecedf0"> code, edit, test</text>
+<text x="16.0" y="158" fill="#ecedf0">ENABLED = availability not probed; add --check to test CLIs and Ollama.</text>
+</g>
+</svg>

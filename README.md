@@ -12,7 +12,7 @@
 
 When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
 
-**Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
+**Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Look and feel](docs/UI_AUDIT.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
 
 ## Install
 

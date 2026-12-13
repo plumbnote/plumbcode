@@ -20,7 +20,7 @@ from plumbcode.plumbcenter import (
 from plumbcode.providers import ProviderRouter, load_config
 from plumbcode.runner import run_subprocess
 from plumbcode.trust import is_trusted, needs_trust
-from plumbcode.ui import render_table
+from plumbcode.ui import render_table, status_word
 
 
 @dataclass
@@ -312,7 +312,7 @@ def run_doctor(
 def render_doctor_report(report: DoctorReport, use_color: bool = False) -> str:
     """Render a DoctorReport as a structured Unicode/ASCII table."""
     rows = [
-        [c.category, c.name, c.status.upper(), c.detail]
+        [c.category, c.name, status_word(c.status.upper(), use_color), c.detail]
         for c in report.checks
     ]
     summary = report.to_dict()["summary"]

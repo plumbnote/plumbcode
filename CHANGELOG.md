@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Claude Code plugin and marketplace (`plugins/plumbcode`, `.claude-plugin/marketplace.json`), MCP Registry metadata (`server.json`) and a publish job after the PyPI upload.
 - Documentation site (GitHub Pages, `docs/`) with a quickstart, guides, privacy page, blog and a measured benchmark (`scripts/benchmark.py`); runnable `examples/`; SUPPORT, ROADMAP and CODE_OF_CONDUCT.
 
+### Changed
+
+- PlumbNote look and feel: terminal colours come from the family design tokens (24-bit where the terminal supports it), headings are bold instead of cyan, the accent marks only the next action and the active provider, and statuses are soft tints in sentence case. `--help` lists one command per row, `guide` highlights the commands to type, and the HTML report and docs site use the family palette in light and dark. Plain output (`NO_COLOR`, `--no-color`, pipes), exit codes and `--json` are unchanged. See docs/UI_AUDIT.md.
+
 ## [1.2.0] - Unreleased
 
 ### Upgrade notes

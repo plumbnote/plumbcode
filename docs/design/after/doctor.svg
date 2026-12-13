@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="956" height="288" viewBox="0 0 956 288" role="img" aria-label="plumbcode doctor">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode doctor</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0" font-weight="bold">PlumbCode doctor — 3 ok, 6 warn, 0 error</text>
+<text x="16.0" y="63" fill="#b6b9c1" font-weight="bold">Category</text>
+<text x="83.2" y="63" fill="#ecedf0">    </text>
+<text x="116.8" y="63" fill="#8d919b">│</text>
+<text x="125.2" y="63" fill="#ecedf0"> </text>
+<text x="133.6" y="63" fill="#b6b9c1" font-weight="bold">Check</text>
+<text x="175.6" y="63" fill="#ecedf0">                  </text>
+<text x="326.8" y="63" fill="#8d919b">│</text>
+<text x="335.2" y="63" fill="#ecedf0"> </text>
+<text x="343.6" y="63" fill="#b6b9c1" font-weight="bold">Status</text>
+<text x="394.0" y="63" fill="#ecedf0"> </text>
+<text x="402.4" y="63" fill="#8d919b">│</text>
+<text x="410.8" y="63" fill="#ecedf0"> </text>
+<text x="419.2" y="63" fill="#b6b9c1" font-weight="bold">Detail</text>
+<text x="16.0" y="82" fill="#8d919b">────────────┼────────────────────────┼────────┼──────────────────────────────────────────────────────────────…</text>
+<text x="16.0" y="101" fill="#ecedf0">workspace   </text>
+<text x="116.8" y="101" fill="#8d919b">│</text>
+<text x="125.2" y="101" fill="#ecedf0"> git                    </text>
+<text x="326.8" y="101" fill="#8d919b">│</text>
+<text x="335.2" y="101" fill="#ecedf0"> </text>
+<text x="343.6" y="101" fill="#4cc38a" font-weight="bold">OK</text>
+<text x="360.4" y="101" fill="#ecedf0">     </text>
+<text x="402.4" y="101" fill="#8d919b">│</text>
+<text x="410.8" y="101" fill="#ecedf0"> branch=fix/csv-eof, 2 modified/untracked</text>
+<text x="16.0" y="120" fill="#ecedf0">config      </text>
+<text x="116.8" y="120" fill="#8d919b">│</text>
+<text x="125.2" y="120" fill="#ecedf0"> trust                  </text>
+<text x="326.8" y="120" fill="#8d919b">│</text>
+<text x="335.2" y="120" fill="#ecedf0"> </text>
+<text x="343.6" y="120" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="120" fill="#ecedf0">   </text>
+<text x="402.4" y="120" fill="#8d919b">│</text>
+<text x="410.8" y="120" fill="#ecedf0"> config runs commands you have not trusted yet (review: `plumb…</text>
+<text x="16.0" y="139" fill="#ecedf0">config      </text>
+<text x="116.8" y="139" fill="#8d919b">│</text>
+<text x="125.2" y="139" fill="#ecedf0"> .plumbcode/config.json </text>
+<text x="326.8" y="139" fill="#8d919b">│</text>
+<text x="335.2" y="139" fill="#ecedf0"> </text>
+<text x="343.6" y="139" fill="#4cc38a" font-weight="bold">OK</text>
+<text x="360.4" y="139" fill="#ecedf0">     </text>
+<text x="402.4" y="139" fill="#8d919b">│</text>
+<text x="410.8" y="139" fill="#ecedf0"> multi-provider, order=simulated-claude-code, simulated-codex,…</text>
+<text x="16.0" y="158" fill="#ecedf0">plumbcenter </text>
+<text x="116.8" y="158" fill="#8d919b">│</text>
+<text x="125.2" y="158" fill="#ecedf0"> providers.json         </text>
+<text x="326.8" y="158" fill="#8d919b">│</text>
+<text x="335.2" y="158" fill="#ecedf0"> </text>
+<text x="343.6" y="158" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="158" fill="#ecedf0">   </text>
+<text x="402.4" y="158" fill="#8d919b">│</text>
+<text x="410.8" y="158" fill="#ecedf0"> not found at /tmp/plumbcode\home\providers.json (optional; se…</text>
+<text x="16.0" y="177" fill="#ecedf0">quota       </text>
+<text x="116.8" y="177" fill="#8d919b">│</text>
+<text x="125.2" y="177" fill="#ecedf0"> simulated-claude-code  </text>
+<text x="326.8" y="177" fill="#8d919b">│</text>
+<text x="335.2" y="177" fill="#ecedf0"> </text>
+<text x="343.6" y="177" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="177" fill="#ecedf0">   </text>
+<text x="402.4" y="177" fill="#8d919b">│</text>
+<text x="410.8" y="177" fill="#ecedf0"> cooling down (892s remaining)</text>
+<text x="16.0" y="196" fill="#ecedf0">provider    </text>
+<text x="116.8" y="196" fill="#8d919b">│</text>
+<text x="125.2" y="196" fill="#ecedf0"> simulated-codex        </text>
+<text x="326.8" y="196" fill="#8d919b">│</text>
+<text x="335.2" y="196" fill="#ecedf0"> </text>
+<text x="343.6" y="196" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="196" fill="#ecedf0">   </text>
+<text x="402.4" y="196" fill="#8d919b">│</text>
+<text x="410.8" y="196" fill="#ecedf0"> no adapter</text>
+<text x="16.0" y="215" fill="#ecedf0">provider    </text>
+<text x="116.8" y="215" fill="#8d919b">│</text>
+<text x="125.2" y="215" fill="#ecedf0"> simulated-ollama       </text>
+<text x="326.8" y="215" fill="#8d919b">│</text>
+<text x="335.2" y="215" fill="#ecedf0"> </text>
+<text x="343.6" y="215" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="215" fill="#ecedf0">   </text>
+<text x="402.4" y="215" fill="#8d919b">│</text>
+<text x="410.8" y="215" fill="#ecedf0"> no adapter</text>
+<text x="16.0" y="234" fill="#ecedf0">sessions    </text>
+<text x="116.8" y="234" fill="#8d919b">│</text>
+<text x="125.2" y="234" fill="#ecedf0"> checkpoints            </text>
+<text x="326.8" y="234" fill="#8d919b">│</text>
+<text x="335.2" y="234" fill="#ecedf0"> </text>
+<text x="343.6" y="234" fill="#4cc38a" font-weight="bold">OK</text>
+<text x="360.4" y="234" fill="#ecedf0">     </text>
+<text x="402.4" y="234" fill="#8d919b">│</text>
+<text x="410.8" y="234" fill="#ecedf0"> 1 readable session(s)</text>
+<text x="16.0" y="253" fill="#ecedf0">routing     </text>
+<text x="116.8" y="253" fill="#8d919b">│</text>
+<text x="125.2" y="253" fill="#ecedf0"> eligibility            </text>
+<text x="326.8" y="253" fill="#8d919b">│</text>
+<text x="335.2" y="253" fill="#ecedf0"> </text>
+<text x="343.6" y="253" fill="#e3b341" font-weight="bold">WARN</text>
+<text x="377.2" y="253" fill="#ecedf0">   </text>
+<text x="402.4" y="253" fill="#8d919b">│</text>
+<text x="410.8" y="253" fill="#ecedf0"> no provider is ready to run. Install one (see the provider ro…</text>
+</g>
+</svg>

@@ -93,11 +93,22 @@ def _markdown(data: dict) -> str:
     return ledger + "\n".join(lines) + "\n"
 
 
-_CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#1b1b1f}
-h1{font-size:1.6rem}table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}
-th,td{border:1px solid #d0d0d8;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f2f2f6}
-.ok{color:#11702f;font-weight:600}.bad{color:#b3261e;font-weight:600}code{font-size:.9em}
-footer{color:#666;font-size:.85rem;margin-top:2rem}"""
+# PlumbNote design tokens (plumbnote-common DESIGN.md): light by default, dark when the reader's
+# system is dark. PlumbCode's accent marks only links; results use soft tints, never the accent.
+_CSS = """:root{--bg:#f6f7f9;--surface:#ffffff;--text:#15171c;--muted:#646974;--border:#d3d6dc;--accent:#4f46e5;
+--ok:#177340;--ok-soft:#e5f4ea;--bad:#c4302b;--bad-soft:#fdeceb;--code:#f3f4f6}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--surface:#17181d;--text:#ecedf0;--muted:#8d919b;
+--border:#2f323a;--accent:#a5b4fc;--ok:#4cc38a;--ok-soft:#14271e;--bad:#f2766b;--bad-soft:#2e1a19;--code:#0b0c0f}}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;max-width:1040px;margin:0 auto;padding:2rem 1rem;
+background:var(--bg);color:var(--text)}
+h1{font-size:1.5rem;font-weight:600;margin:0 0 1.5rem}h2{font-size:1.05rem;font-weight:600;margin:2rem 0 .5rem}
+table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px}
+th,td{border-bottom:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:.85rem}tr:last-child td{border-bottom:0}
+.ok,.bad{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.85rem;font-weight:600;white-space:nowrap}
+.ok{color:var(--ok);background:var(--ok-soft)}.bad{color:var(--bad);background:var(--bad-soft)}
+code{font:.88em "Cascadia Mono",Consolas,Menlo,monospace;background:var(--code);padding:.05rem .3rem;border-radius:4px}
+a{color:var(--accent)}footer{color:var(--muted);font-size:.85rem;margin-top:2rem}"""
 
 
 def _html(data: dict) -> str:
@@ -112,7 +123,7 @@ def _html(data: dict) -> str:
 
     sessions = [
         [
-            '<span class="ok">passed</span>' if passed(s) else '<span class="bad">not passed</span>',
+            '<span class="ok">Passed</span>' if passed(s) else '<span class="bad">Not passed</span>',
             f"<code>{e(s['session_id'])}</code>", e(s["status"]), f"{s['plan_completed']}/{s['plan_total']}",
             str(s["handovers"]), e(s["goal"]), e(s["pause_reason"] or ""),
         ]

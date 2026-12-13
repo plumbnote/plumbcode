@@ -65,7 +65,7 @@ def test_report_out_writes_all_four_formats(tmp_path, capsys):
 
     page = (out / "report.html").read_text(encoding="utf-8")
     assert "Fix the parser &lt;b&gt;" in page and "Fix the parser <b>" not in page
-    assert 'class="ok">passed' in page and 'class="bad">not passed' in page
+    assert 'class="ok">Passed' in page and 'class="bad">Not passed' in page
 
     md = (out / "report.md").read_text(encoding="utf-8")
     assert "## Handover History" in md and "| PASS | `s1` |" in md and "| FAIL | `s2` |" in md

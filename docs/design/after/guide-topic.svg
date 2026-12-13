@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="956" height="288" viewBox="0 0 956 288" role="img" aria-label="plumbcode guide first-run --print">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode guide first-run --print</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0" font-weight="bold"># First run</text>
+<text x="16.0" y="82" fill="#ecedf0">See a full handover in a throwaway repo. No account, key or config.</text>
+<text x="16.0" y="120" fill="#8d919b">1.</text>
+<text x="32.8" y="120" fill="#ecedf0"> Run the demo. A simulated Claude Code writes a failing test and hits its usage limit; PlumbCode runs the t…</text>
+<text x="16.0" y="139" fill="#ecedf0">   </text>
+<text x="41.2" y="139" fill="#8d919b">$</text>
+<text x="49.6" y="139" fill="#ecedf0"> </text>
+<text x="58.0" y="139" fill="#a5b4fc">plumbcode demo</text>
+<text x="16.0" y="158" fill="#8d919b">2.</text>
+<text x="32.8" y="158" fill="#ecedf0"> The same story with one simulated local provider (the Ollama path).</text>
+<text x="16.0" y="177" fill="#ecedf0">   </text>
+<text x="41.2" y="177" fill="#8d919b">$</text>
+<text x="49.6" y="177" fill="#ecedf0"> </text>
+<text x="58.0" y="177" fill="#a5b4fc">plumbcode demo --local-only</text>
+<text x="16.0" y="196" fill="#8d919b">3.</text>
+<text x="32.8" y="196" fill="#ecedf0"> Keep the demo repo so you can look inside it, including the .plumbcode/ checkpoints.</text>
+<text x="16.0" y="215" fill="#ecedf0">   </text>
+<text x="41.2" y="215" fill="#8d919b">$</text>
+<text x="49.6" y="215" fill="#ecedf0"> </text>
+<text x="58.0" y="215" fill="#a5b4fc">plumbcode demo --dir plumbcode-demo --keep</text>
+<text x="16.0" y="234" fill="#8d919b">4.</text>
+<text x="32.8" y="234" fill="#ecedf0"> Turn the demo session into HTML, JSON, JUnit and Markdown reports.</text>
+<text x="16.0" y="253" fill="#ecedf0">   </text>
+<text x="41.2" y="253" fill="#8d919b">$</text>
+<text x="49.6" y="253" fill="#ecedf0"> </text>
+<text x="58.0" y="253" fill="#a5b4fc">plumbcode report --workspace plumbcode-demo --out plumbcode-report</text>
+</g>
+</svg>

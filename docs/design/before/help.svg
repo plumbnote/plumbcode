@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="956" height="972" viewBox="0 0 956 972" role="img" aria-label="plumbcode --help">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode --help</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0">usage: plumbcode [-h] [--version] [--workspace WORKSPACE] [--no-color] [--debug]</text>
+<text x="16.0" y="63" fill="#ecedf0">                 {init,wizard,config,providers,start,checkpoint,status,timeline,history,handover,resume,run,d…</text>
+<text x="16.0" y="82" fill="#ecedf0">                 ...</text>
+<text x="16.0" y="120" fill="#ecedf0">Keep a coding session alive when an AI coding CLI hits its usage limit: checkpoint the goal, plan, git diff a…</text>
+<text x="16.0" y="158" fill="#ecedf0">positional arguments:</text>
+<text x="16.0" y="177" fill="#ecedf0">  {init,wizard,config,providers,start,checkpoint,status,timeline,history,handover,resume,run,demo,doctor,trus…</text>
+<text x="16.0" y="196" fill="#ecedf0">    init                Initialize .plumbcode configuration</text>
+<text x="16.0" y="215" fill="#ecedf0">    wizard              Interactive setup wizard (reads ~/.plumbnote/providers.json or</text>
+<text x="16.0" y="234" fill="#ecedf0">                        PLUMBNOTE_HOME)</text>
+<text x="16.0" y="253" fill="#ecedf0">    config              View or update project configuration</text>
+<text x="16.0" y="272" fill="#ecedf0">    providers           List provider routing status</text>
+<text x="16.0" y="291" fill="#ecedf0">    start               Start a new PlumbCode session</text>
+<text x="16.0" y="310" fill="#ecedf0">    checkpoint          Inspect or update a session checkpoint</text>
+<text x="16.0" y="329" fill="#ecedf0">    status              Show session status</text>
+<text x="16.0" y="348" fill="#ecedf0">    timeline            Show visual handover timeline</text>
+<text x="16.0" y="367" fill="#ecedf0">    history             List all sessions in this workspace, newest first</text>
+<text x="16.0" y="386" fill="#ecedf0">    handover            Hand session to the next provider</text>
+<text x="16.0" y="405" fill="#ecedf0">    resume              Resume a paused session with optional handover replay</text>
+<text x="16.0" y="424" fill="#ecedf0">    run                 Run active session with automatic provider handover</text>
+<text x="16.0" y="443" fill="#ecedf0">    demo                Run the end-to-end handover demo (SIMULATED providers, real repo and</text>
+<text x="16.0" y="462" fill="#ecedf0">                        tests, no accounts)</text>
+<text x="16.0" y="481" fill="#ecedf0">    doctor              Verify Git workspace, ~/.plumbnote/providers.json, keyring credentials,</text>
+<text x="16.0" y="500" fill="#ecedf0">                        and provider/quota health</text>
+<text x="16.0" y="519" fill="#ecedf0">    trust               Review and trust the commands this workspace's .plumbcode/config.json runs</text>
+<text x="16.0" y="538" fill="#ecedf0">    report              Export the session ledger and each session's result (text, JSON, Markdown,</text>
+<text x="16.0" y="557" fill="#ecedf0">                        HTML or JUnit XML)</text>
+<text x="16.0" y="576" fill="#ecedf0">    mcp                 Run the read-only MCP server (stdio) for Claude, Cursor, VS Code and</text>
+<text x="16.0" y="595" fill="#ecedf0">                        terminal agents</text>
+<text x="16.0" y="614" fill="#ecedf0">    skill               Install or locate the PlumbCode skill for Claude</text>
+<text x="16.0" y="633" fill="#ecedf0">    guide               Step-by-step guides for the main workflows (no topic: list them)</text>
+<text x="16.0" y="652" fill="#ecedf0">    update-check        Check GitHub for a newer PlumbCode release now, or turn the daily check on</text>
+<text x="16.0" y="671" fill="#ecedf0">                        or off</text>
+<text x="16.0" y="709" fill="#ecedf0">options:</text>
+<text x="16.0" y="728" fill="#ecedf0">  -h, --help            show this help message and exit</text>
+<text x="16.0" y="747" fill="#ecedf0">  --version             show program's version number and exit</text>
+<text x="16.0" y="766" fill="#ecedf0">  --workspace WORKSPACE</text>
+<text x="16.0" y="785" fill="#ecedf0">                        Git workspace directory (default: current directory)</text>
+<text x="16.0" y="804" fill="#ecedf0">  --no-color            Disable ANSI color output</text>
+<text x="16.0" y="823" fill="#ecedf0">  --debug               Show the traceback when PlumbCode fails (or set PLUMB_DEBUG=1)</text>
+<text x="16.0" y="861" fill="#ecedf0">Try it:  plumbcode demo        (simulated providers, no accounts)</text>
+<text x="16.0" y="880" fill="#ecedf0">Set up:  plumbcode wizard &amp;&amp; plumbcode doctor</text>
+<text x="16.0" y="899" fill="#ecedf0">Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" &amp;&amp; plumbcode run --stream</text>
+<text x="16.0" y="918" fill="#ecedf0">From an AI app or agent:  plumbcode mcp setup  (Claude, Cursor, VS Code, Codex, Gemini CLI, OpenCode)</text>
+<text x="16.0" y="937" fill="#ecedf0">Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified) or doctor foun…</text>
+</g>
+</svg>
