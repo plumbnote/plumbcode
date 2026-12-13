@@ -1,0 +1,41 @@
+name: Action
+
+# Runs this repository's own GitHub Action (action.yml) on every pull request: the offline demo,
+# the four reports, the job summary and one pull request comment. It installs PlumbCode from
+# this checkout (package: .) so the Action is tested with the code in the pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    name: PlumbCode Action (demo)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Run the Action
+        id: plumbcode
+        uses: ./
+        with:
+          package: .
+          python: python
+          # Fork pull requests get a read-only token; the comment step then only warns.
+          comment: auto
+      - name: Check its outputs
+        env:
+          PASSED: ${{ steps.plumbcode.outputs.passed }}
+          DIR: ${{ steps.plumbcode.outputs.report-dir }}
+        run: |
+          test "$PASSED" = "true"
+          for f in report.html report.json junit.xml report.md; do test -s "$DIR/$f"; done

@@ -1,0 +1,19 @@
+# Copy to .github/workflows/plumbcode.yml in your repository.
+name: PlumbCode
+on: [pull_request]
+permissions:
+  contents: read
+  pull-requests: write   # for the results comment; drop it and set comment: false to skip
+jobs:
+  plumbcode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # Pin a release tag that includes action.yml once one is published; until then use main.
+      - uses: plumbnote/plumbcode@main
+        with:
+          python: python
+          check: demo           # or "report" for the sessions recorded in .plumbcode/

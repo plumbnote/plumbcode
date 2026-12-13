@@ -78,3 +78,49 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  mcp-registry:
+    # Lists the new version in the official MCP Registry (registry.modelcontextprotocol.io) as
+    # io.github.plumbnote/plumbcode. Runs only after the PyPI upload: the registry checks that the
+    # PyPI package exists and that its README carries the `mcp-name:` marker. GitHub OIDC proves
+    # the workflow runs in the plumbnote org, so no registry token is stored.
+    name: Publish to the MCP Registry
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      PUBLISHER_VERSION: v1.8.26
+      PUBLISHER_SHA256: 0236fbded8db89b856ac1497158895350e29343e57d6106647ee30cd570af2e6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SHA }}
+      - name: server.json must name this version
+        run: |
+          v="${TAG#v}"
+          python3 - "$v" <<'PY'
+          import json, sys
+          s = json.load(open("server.json"))
+          v = sys.argv[1]
+          assert s["version"] == v and all(p["version"] == v for p in s["packages"]), f"server.json is not at {v}"
+          PY
+      - name: Wait until PyPI serves this version
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "https://pypi.org/pypi/plumbcode/${TAG#v}/json" >/dev/null && exit 0
+            sleep 10
+          done
+          echo "plumbcode ${TAG#v} is not on PyPI after 5 minutes" >&2; exit 1
+      - name: Install mcp-publisher (pinned, checksum-verified)
+        run: |
+          curl -fsSLo mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+      - name: Publish server.json
+        run: ./mcp-publisher publish
