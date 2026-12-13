@@ -8,32 +8,51 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
-**Keep a coding session going when an AI coding CLI hits its usage limit.** When PlumbCode detects a limit, it hands your task from Claude Code to Codex, Kimi Code, OpenCode, or a local Ollama model in the same Git working tree, with the goal, plan, diff, and failing-test evidence. Beta: the handover has not yet been verified against live, paid CLI sessions.
+When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
 
-### Install
+## Install
 
-**macOS / Linux / WSL**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
-```
-
-**Windows (PowerShell)**
+Windows (PowerShell):
 
 ```powershell
 irm https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.ps1 | iex
 ```
 
-Then, inside any Git repo:
+macOS / Linux / WSL:
 
 ```bash
-plumbcode wizard     # pick your provider order (auto-detects PlumbCenter)
-plumbcode demo       # watch a real quota handover end-to-end, no accounts needed
+curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 ```
 
-The installers need Python 3.10+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the current `main` branch, which is unreleased beta code (it reports version 1.2.0, which has no release tag yet). `PLUMBCODE_REF=<tag>` installs a tagged release instead, but do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which `main` fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+Or with pipx on any OS:
 
-Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode**, and a local **Ollama** model. When the active provider hits a usage or rate limit, PlumbCode places it on cooldown, captures an atomic checkpoint (goal, plan, git diff, changed files, and test evidence), and hands the session to the next eligible provider in the same Git working tree.
+```bash
+pipx install git+https://github.com/plumbnote/plumbcode.git
+```
+
+You need Python 3.10+ and Git. All three install the `main` branch, which is beta (see [Installer details](#installer-details)).
+
+## First run
+
+```bash
+plumbcode demo
+```
+
+No account, API key or config needed. It takes a few seconds and runs anywhere. PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
+
+## Next steps
+
+Inside your own Git repo:
+
+```bash
+plumbcode doctor                          # which provider CLIs are ready, and how to install one
+plumbcode wizard                          # choose your provider order
+plumbcode config --verify "pytest -q"     # PlumbCode runs your tests to confirm the work
+plumbcode start --goal "Fix the parser" --plan "Reproduce the bug" --plan "Fix it"
+plumbcode run --stream                    # runs the first provider, hands over at a limit
+```
+
+`plumbcode status`, `timeline` and `history` show where a session is. `plumbcode resume --run` continues a paused one.
 
 **Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by an automated test suite and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
 
@@ -41,38 +60,9 @@ Choose an order for **Claude Code**, **OpenAI Codex**, **Kimi Code**, **OpenCode
 
 *Concept animation, not a recording. For the real thing, run `plumbcode demo`.*
 
-## What happens when a limit hits?
+### Installer details
 
-Imagine you ask Claude Code to fix a parser that drops the last row of a CSV file. It writes a regression test and reproduces the bug. Then its usage window closes before it can edit the parser.
-
-1. **Tell a limit from an ordinary failure.** PlumbCode reads the CLI's exit code and the end of its output. Usage and rate limits start a handover. A login problem or a network error does not: the session stops with a reason you can act on, and no provider is put on cooldown.
-2. **Checkpoint what exists.** The goal, acceptance criteria, plan progress, the git diff since the session started (staged, unstaged and committed work, plus the list of new commits) and the changed files are written atomically to `.plumbcode/checkpoints/`. If you set a `verify_command` (for example `pytest -q`), PlumbCode runs it itself and stores the real result, so the failing test travels with the session. Agents can record progress as they go with `plumbcode checkpoint --step-done ...`.
-3. **Choose the next eligible provider.** PlumbCode follows your fallback order, skips disabled or cooling-down providers, and enforces `local_only` when enabled. Handovers per run are capped (`--max-handovers`, default 4), so two limited providers cannot bounce a session forever.
-4. **Resume, then check.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the handover brief in the same working tree. When it reports it is done, PlumbCode runs `verify_command` again. A failing check pauses the session instead of marking it completed. Without a `verify_command`, an exit code of 0 is recorded as `unverified`, not `completed`, and no plan step is ticked. If every provider is unavailable, the session pauses with its checkpoint intact.
-
-PlumbCode only reads your Git state (`status`, `diff`, `log`, `rev-parse`), with repository hooks, fsmonitor and external diff drivers switched off. It never resets, cleans, stashes or checks out anything in your working tree. The one Git write is `git init`, run only by `plumbcode start` in a folder that is not inside any repository. Its own state lives in `.plumbcode/`, which gets a `.gitignore` of `*` so checkpoints, diffs and provider output are never committed by accident.
-
-### Example handover
-
-| What the next agent receives | Example from the parser fix |
-| --- | --- |
-| Goal and acceptance criteria | Keep the final CSV row when the file ends without a newline. Preserve quoted-field behavior. |
-| Workspace and edits | Branch `fix/csv-eof`. New regression in `tests/test_csv.py`. Parser implementation still untouched. |
-| Evidence | `python -m unittest -q tests/test_csv.py` failed: `AssertionError: 1 != 2 : expected 2 rows, got 1`. |
-| Decision and open question | Preserve the public parser signature. Check whether the EOF path flushes the pending row. |
-| Next action | Inspect `src/csv_reader.py`, fix the EOF path, then run the regression and full parser suite. |
-
-## Quickstart
-
-After [installing](#install):
-
-```bash
-plumbcode --version
-plumbcode wizard          # interactive setup (reads ~/.plumbnote/providers.json if present)
-plumbcode doctor          # check git, config, credentials, and which provider CLIs are on PATH
-plumbcode demo            # end-to-end handover with simulated providers, about 2 seconds
-plumbcode history         # every session in this workspace
-```
+The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the current `main` branch, which is unreleased beta code (it reports version 1.2.0, which has no release tag yet). `PLUMBCODE_REF=<tag>` installs a tagged release instead, but do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which `main` fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
 
@@ -86,6 +76,27 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 pytest -q
 ```
+
+## What happens when a limit hits?
+
+Imagine you ask Claude Code to fix a parser that drops the last row of a CSV file. It writes a regression test and reproduces the bug. Then its usage window closes before it can edit the parser.
+
+1. **Tell a limit from an ordinary failure.** PlumbCode reads the CLI's exit code and the end of its output. Usage and rate limits start a handover. A login problem or a network error does not: the session stops with a reason you can act on, and no provider is put on cooldown.
+2. **Checkpoint what exists.** The goal, acceptance criteria, plan progress, the git diff since the session started (staged, unstaged and committed work, plus the list of new commits) and the changed files are written atomically to `.plumbcode/checkpoints/`. If you set a `verify_command` (for example `pytest -q`), PlumbCode runs it itself and stores the real result, so the failing test travels with the session. Agents can record progress as they go with `plumbcode checkpoint --step-done ...`.
+3. **Choose the next eligible provider.** PlumbCode follows your fallback order, skips disabled or cooling-down providers, and enforces `local_only` when enabled. Handovers per run are capped (`--max-handovers`, default 4), so two limited providers cannot bounce a session forever.
+4. **Resume, then check.** Codex (or Kimi Code, OpenCode, or local Ollama) receives the handover brief in the same working tree. When it reports it is done, PlumbCode runs `verify_command` again. A failing check pauses the session instead of marking it completed. Without a `verify_command`, an exit code of 0 is recorded as `unverified`, not `completed`, and no plan step is ticked. If every provider is unavailable, the session pauses with its checkpoint intact.
+
+PlumbCode only reads your Git state (`status`, `diff`, `log`, `rev-parse`), with repository hooks, fsmonitor, external diff drivers and the repository's own filter drivers switched off. It never resets, cleans, stashes or checks out anything in your working tree. The one Git write is `git init`, run only by `plumbcode start` in a folder that is not inside any repository. Its own state lives in `.plumbcode/`, which gets a `.gitignore` of `*` so checkpoints, diffs and provider output are never committed by accident.
+
+### Example handover
+
+| What the next agent receives | Example from the parser fix |
+| --- | --- |
+| Goal and acceptance criteria | Keep the final CSV row when the file ends without a newline. Preserve quoted-field behavior. |
+| Workspace and edits | Branch `fix/csv-eof`. New regression in `tests/test_csv.py`. Parser implementation still untouched. |
+| Evidence | `python -m unittest -q tests/test_csv.py` failed: `AssertionError: 1 != 2 : expected 2 rows, got 1`. |
+| Decision and open question | Preserve the public parser signature. Check whether the EOF path flushes the pending row. |
+| Next action | Inspect `src/csv_reader.py`, fix the EOF path, then run the regression and full parser suite. |
 
 ### What the demo proves, and what it does not
 
@@ -156,6 +167,7 @@ Goal: Fix CSV parser dropping the final row when input has no trailing newline
 
 Result: the regression test FAILED before the handover and PASSES after it.
 Look inside: plumbcode demo --keep   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)
+Next: in your own Git repo, run `plumbcode doctor` to see which provider CLIs are ready.
 ```
 
 This is unedited output from a real run.
@@ -347,6 +359,12 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `pl
 
 ## More from Plumbnote
 
+- **[PlumbDoctor](https://github.com/plumbnote/plumbdoctor)**: finds the first broken handoff in a failed automation run and proves the fix.
+- **[PlumbScout](https://github.com/plumbnote/plumbscout)**: watches a supplier's price list and tells you what changed.
+- **[PlumbStudio](https://github.com/plumbnote/plumbstudio)**: turns one product brief into reviewed, scheduled marketing copy, kept on your machine.
+- **[PlumbGate](https://github.com/plumbnote/plumbgate)**: allows, denies or holds an AI agent's tool call for human approval, with a tamper-evident log.
+- **[PlumbCenter](https://github.com/plumbnote/plumbcenter)**: one window and one CLI to install, run and update every Plumbnote app.
+- **[PlumbBridge](https://github.com/plumbnote/plumbbridge)**: turns an OpenAPI description into tools an AI agent can call, as a local MCP server.
 - **[PlumbCheck](https://github.com/plumbnote/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
 - All projects: [github.com/plumbnote](https://github.com/plumbnote) · [plumbnote.com](https://plumbnote.com)
 

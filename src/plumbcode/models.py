@@ -80,8 +80,8 @@ class CommandOutcome(_Serializable):
             exit_code=data.get("exit_code"),
             status=data.get("status", ""),
             summary=data.get("summary", ""),
-            stdout_tail=data.get("stdout_tail", ""),
-            stderr_tail=data.get("stderr_tail", ""),
+            stdout_tail=data.get("stdout_tail") or "",
+            stderr_tail=data.get("stderr_tail") or "",
             timestamp=data.get("timestamp", ""),
         )
 
@@ -327,16 +327,3 @@ class ProviderResult(_Serializable):
     command_outcomes: list[CommandOutcome] = field(default_factory=list)
     decisions: list[str] = field(default_factory=list)
     open_questions: list[str] = field(default_factory=list)
-
-    @classmethod
-    def from_dict(cls, data: dict) -> ProviderResult:
-        return cls(
-            provider=data.get("provider", ""),
-            status=data.get("status", "completed"),
-            summary=data.get("summary", ""),
-            next_action=data.get("next_action", ""),
-            cooldown_seconds=data.get("cooldown_seconds"),
-            command_outcomes=[CommandOutcome.from_dict(item) for item in data.get("command_outcomes", [])],
-            decisions=data.get("decisions", []),
-            open_questions=data.get("open_questions", []),
-        )

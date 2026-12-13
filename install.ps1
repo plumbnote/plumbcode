@@ -70,5 +70,5 @@
     } else {
         Write-Step "installed, but 'plumbcode' is not on PATH yet. Run 'pipx ensurepath' or 'uv tool update-shell', then open a new terminal."
     }
-    Write-Step "next: cd into a git repo and run 'plumbcode wizard' (or 'plumbcode demo' to see a handover)."
+    Write-Step "next: run 'plumbcode demo' to see a handover (no setup needed), then 'plumbcode doctor' inside your git repo."
 }

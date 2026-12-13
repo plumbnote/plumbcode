@@ -90,26 +90,6 @@ class TestProviderAdapters:
         assert ok is False
         assert "not responding" in reason
 
-    def test_detect_quota_limit_claude_code(self):
-        adapter = ClaudeCodeAdapter()
-        result = adapter.detect_quota_limit("output text", exit_code=0)
-        assert result is False
-
-    def test_detect_quota_limit_codex(self):
-        adapter = CodexAdapter()
-        result = adapter.detect_quota_limit("output text", exit_code=0)
-        assert result is False
-
-    def test_detect_quota_limit_kimi(self):
-        adapter = KimiCodeAdapter()
-        result = adapter.detect_quota_limit("output text", exit_code=0)
-        assert result is False
-
-    def test_detect_quota_limit_ollama(self):
-        adapter = OllamaAdapter()
-        result = adapter.detect_quota_limit("output text", exit_code=0)
-        assert result is False
-
 
 # ── Router: load/save states ────────────────────────────────────────────────
 

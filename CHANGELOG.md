@@ -43,9 +43,19 @@ Work since 1.1.0, on `main`; not tagged or published.
 - Errors go to stderr with a next step. Exit codes are listed under "Upgrade notes" above.
 - Links, installers and package metadata point at `github.com/plumbnote/plumbcode`.
 - Removed unused imports; added `.gitleaks.toml` and a broader `.gitignore`.
+- README opens with one-line install per OS (plus `pipx`), a no-setup first run (`plumbcode demo`) and next steps. `plumbcode demo` and the installers end with the next command to run.
+- Internal cleanup with no behaviour change: shared handover recording in the engine, one result builder in the provider adapters, and removed unused helpers (`ProviderAdapter.detect_quota_limit`, `ProviderResult.from_dict`, `HookOutcome.to_dict`).
+- `resume` without `--run` on a completed session says it is completed instead of naming a provider it would use.
 
 ### Fixed
 
+- Security: `git status`/`git diff` in a checkout could run a `filter.<name>.clean` command defined in that repo's own `.git/config` (for example from `doctor`). Filter drivers from the repo config (including a per-worktree `config.worktree`) are now switched off while PlumbCode reads Git state; your global ones (git-lfs) still work.
+- A second `run` or `resume --run` in a busy workspace could re-check and save the session (changing its provider or status) before it was refused. The run lock is now taken first.
+- A workspace inside a larger repository listed changed files from outside the workspace in the brief and in `doctor`.
+- A session started while no provider was eligible never recorded its base commit, so later diffs missed committed work.
+- Verify output made of one long line was stored as empty in the brief; a `null` output tail in a checkpoint crashed the brief.
+- The `UNVERIFIED` badge lost its warning colour; an epoch reset time (`|1750000000`) ignored the given clock.
+- `plumbcode demo` errors now use the `plumbcode: error:` prefix.
 - PlumbCenter keys are found under the contract names: keyring account `<id>` and DPAPI file `secrets/<id>.bin`, with the older `provider.<id>` and `.dpapi` names still read.
 - Session ids are validated, so `--session ../../x` can no longer write outside `.plumbcode/`.
 - Security: a checkout could commit `.plumbcode`, `.plumbcode/checkpoints`, `handover_brief.md` or `ledger.jsonl` as a symlink (or a Windows junction), and PlumbCode wrote through it to a file outside the repository. Such links are now refused (exit 2) or replaced, never followed.
