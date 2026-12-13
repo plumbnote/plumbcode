@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="821" height="535" viewBox="0 0 821 535" role="img" aria-label="plumbcode demo">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode demo</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0">PlumbCode handover demo: CSV parser bug, usage limit, provider handover</text>
+<text x="16.0" y="63" fill="#ecedf0">Providers are SIMULATED (a scripted local CLI: no account, no network, no model).</text>
+<text x="16.0" y="82" fill="#ecedf0">Real: the Git repo, subprocess pipeline, limit detection, checkpoint, brief and test runs.</text>
+<text x="16.0" y="120" fill="#3a96dd" font-weight="bold">Handover timeline</text>
+<text x="16.0" y="139" fill="#ecedf0">Session 2026-12-13T13-27-35-575138+00-00</text>
+<text x="16.0" y="158" fill="#ecedf0">Goal: Fix CSV parser dropping the final row when input has no trailing newline</text>
+<text x="16.0" y="196" fill="#ecedf0">  ● Start ─► </text>
+<text x="125.2" y="196" fill="#ecedf0" font-weight="bold">simulated-claude-code</text>
+<text x="16.0" y="215" fill="#ecedf0">  ├─ [2026-12-13 14:27:38] </text>
+<text x="242.8" y="215" fill="#c50f1f" font-weight="bold">[FAILED]</text>
+<text x="310.0" y="215" fill="#ecedf0"> simulated-claude-code (scripted demo agent: limited)</text>
+<text x="16.0" y="234" fill="#ecedf0">  │    Usage limit reached</text>
+<text x="16.0" y="253" fill="#ecedf0">  ├─ [2026-12-13 14:27:39] </text>
+<text x="242.8" y="253" fill="#c50f1f" font-weight="bold">[FAILED]</text>
+<text x="310.0" y="253" fill="#ecedf0"> python.exe -m unittest -q tests/test_csv.py</text>
+<text x="16.0" y="272" fill="#ecedf0">  │    [verify] AssertionError: 1 != 2 : expected 2 rows, got 1</text>
+<text x="16.0" y="291" fill="#ecedf0">  ├─ [2026-12-13 14:27:40] Handover </text>
+<text x="318.4" y="291" fill="#c19c00" font-weight="bold">simulated-claude-code → simulated-codex</text>
+<text x="16.0" y="310" fill="#ecedf0">  │    Reason: Usage limit reached</text>
+<text x="16.0" y="329" fill="#ecedf0">  │    Cooldown: 15m 0s</text>
+<text x="16.0" y="348" fill="#ecedf0">  ├─ [2026-12-13 14:27:41] </text>
+<text x="242.8" y="348" fill="#13a10e" font-weight="bold">[PASSED]</text>
+<text x="310.0" y="348" fill="#ecedf0"> simulated-codex (scripted demo agent: finisher)</text>
+<text x="16.0" y="367" fill="#ecedf0">  │    simulated-codex completed successfully</text>
+<text x="16.0" y="386" fill="#ecedf0">  ├─ [2026-12-13 14:27:43] </text>
+<text x="242.8" y="386" fill="#13a10e" font-weight="bold">[PASSED]</text>
+<text x="310.0" y="386" fill="#ecedf0"> python.exe -m unittest -q tests/test_csv.py</text>
+<text x="16.0" y="405" fill="#ecedf0">  │    [verify] OK</text>
+<text x="16.0" y="424" fill="#ecedf0">  └─ Current: </text>
+<text x="133.6" y="424" fill="#13a10e" font-weight="bold">[COMPLETED]</text>
+<text x="226.0" y="424" fill="#ecedf0"> @ simulated-codex</text>
+<text x="16.0" y="462" fill="#ecedf0">Result: the regression test FAILED before the handover and PASSES after it.</text>
+<text x="16.0" y="481" fill="#ecedf0">Kept at: /tmp/plumbcode\demo   (repo, .plumbcode/checkpoints, handover_brief.md, ledger.jsonl)</text>
+<text x="16.0" y="500" fill="#ecedf0">Next: in your own Git repo, run `plumbcode doctor` to see which provider CLIs are ready.</text>
+</g>
+</svg>

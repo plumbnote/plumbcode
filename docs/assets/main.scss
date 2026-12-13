@@ -1,0 +1,46 @@
+---
+# PlumbNote look for the docs site: minima's layout with the family tokens
+# (plumbnote-common DESIGN.md). Light by default, dark when the reader's system is dark.
+---
+
+$base-font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+$base-font-size: 16px;
+$text-color: #15171c;
+$background-color: #f6f7f9;
+$brand-color: #4f46e5;
+$grey-color: #646974;
+$grey-color-light: #d3d6dc;
+$content-width: 920px;
+
+@import "minima";
+
+:root {
+  --pn-bg: #f6f7f9; --pn-surface: #ffffff; --pn-text: #15171c; --pn-secondary: #41454e;
+  --pn-muted: #646974; --pn-border: #d3d6dc; --pn-accent: #4f46e5; --pn-code: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pn-bg: #0e0f12; --pn-surface: #17181d; --pn-text: #ecedf0; --pn-secondary: #b6b9c1;
+    --pn-muted: #8d919b; --pn-border: #2f323a; --pn-accent: #a5b4fc; --pn-code: #0b0c0f;
+  }
+}
+
+body { background: var(--pn-bg); color: var(--pn-text); }
+h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.01em; }
+.site-header { border-top: 0; border-bottom: 1px solid var(--pn-border); background: var(--pn-surface); }
+.site-title, .site-title:visited { color: var(--pn-text); font-weight: 600; }
+.site-nav .page-link { color: var(--pn-secondary); }
+.site-nav .page-link:hover { color: var(--pn-accent); text-decoration: none; }
+.site-footer { border-top: 1px solid var(--pn-border); }
+.footer-heading, .footer-col-wrapper, .post-meta, .footer-col p { color: var(--pn-muted); }
+a, a:visited { color: var(--pn-accent); }
+a:focus-visible { outline: 2px solid var(--pn-accent); outline-offset: 2px; border-radius: 2px; }
+code, pre, .highlight { background: var(--pn-code); border: 1px solid var(--pn-border); border-radius: 6px; color: var(--pn-text); }
+pre code { border: 0; }
+.highlight .s, .highlight .s1, .highlight .s2, .highlight .nb, .highlight .nt { color: inherit; }
+table { background: var(--pn-surface); border: 1px solid var(--pn-border); border-radius: 8px; color: var(--pn-text); }
+table th { background: var(--pn-surface); color: var(--pn-muted); font-weight: 600; border-bottom: 1px solid var(--pn-border); }
+table td, table th { border: 0; border-bottom: 1px solid var(--pn-border); }
+table tr:nth-child(even) { background: transparent; }
+blockquote { color: var(--pn-secondary); border-left: 3px solid var(--pn-border); font-style: normal; }
+hr { border: 0; border-top: 1px solid var(--pn-border); }

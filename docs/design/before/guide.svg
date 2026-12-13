@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="250" viewBox="0 0 880 250" role="img" aria-label="plumbcode guide">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode guide</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#ecedf0">PlumbCode guides. Run: plumbcode guide TOPIC</text>
+<text x="16.0" y="82" fill="#ecedf0">  first-run  First run: See a full handover in a throwaway repo. No account, key or config.</text>
+<text x="16.0" y="101" fill="#ecedf0">  setup      Set up your own repo: Find which provider CLIs you have and choose the order.</text>
+<text x="16.0" y="120" fill="#ecedf0">  session    Run a session: Start a session, run it with automatic handover, and follow it.</text>
+<text x="16.0" y="139" fill="#ecedf0">  handover   Handovers and cooldowns: Steer handovers by hand when you need to.</text>
+<text x="16.0" y="158" fill="#ecedf0">  local      Local only (Ollama): Keep every prompt on this machine.</text>
+<text x="16.0" y="177" fill="#ecedf0">  agent      Use it from your AI app: Connect Claude, Cursor, VS Code, Codex, Gemini CLI or OpenCode.</text>
+<text x="16.0" y="196" fill="#ecedf0">  reports    Reports: Share a session's result or feed it to CI.</text>
+<text x="16.0" y="215" fill="#ecedf0">  ci         GitHub Action: Check PlumbCode in CI with no accounts.</text>
+</g>
+</svg>

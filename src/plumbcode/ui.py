@@ -11,12 +11,27 @@ from plumbcode.models import Checkpoint
 
 _RESET = "\033[0m"
 _BOLD = "\033[1m"
-_DIM = "\033[2m"
-_GREEN = "\033[32m"
-_YELLOW = "\033[33m"
-_RED = "\033[31m"
-_CYAN = "\033[36m"
 
+# PlumbNote design tokens: plumbnote-common DESIGN.md / design.py (branch feat/design-system).
+# Copied, not imported: plumbnote-common is not on PyPI and PlumbCode has no runtime dependencies.
+# tests/test_look.py checks these against the values documented in docs/UI_AUDIT.md.
+TOKENS = {
+    "dark": {
+        "accent": "#a5b4fc", "text_primary": "#ecedf0", "text_secondary": "#b6b9c1", "text_muted": "#8d919b",
+        "success": "#4cc38a", "success_soft": "#14271e", "warning": "#e3b341", "warning_soft": "#2b2413",
+        "danger": "#f2766b", "danger_soft": "#2e1a19", "neutral": "#9a9ea8", "neutral_soft": "#23252c",
+    },
+    "light": {
+        "accent": "#4f46e5", "text_primary": "#15171c", "text_secondary": "#41454e", "text_muted": "#646974",
+        "success": "#177340", "success_soft": "#e5f4ea", "warning": "#8a5a00", "warning_soft": "#fdf3d8",
+        "danger": "#c4302b", "danger_soft": "#fdeceb", "neutral": "#525862", "neutral_soft": "#eceef1",
+    },
+}
+# Terminals without 24-bit colour get the nearest of the 16 standard colours, and no tints.
+_BASIC = {
+    "accent": "94", "text_primary": "39", "text_secondary": "39", "text_muted": "90",
+    "success": "32", "warning": "33", "danger": "31", "neutral": "90",
+}
 _ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
@@ -41,25 +56,46 @@ _ASCII_GLYPHS = {
     "↻": "~",
 }
 
+# Status word -> tone. The accent never marks a status (DESIGN.md: accent = next action, place, focus).
 _BADGE_TONES = {
-    "READY": _GREEN,
-    "ENABLED": _DIM,
-    "ACTIVE": _GREEN,
-    "COMPLETED": _GREEN,
-    "UNVERIFIED": _YELLOW,
-    "PASSED": _GREEN,
-    "COOLDOWN": _YELLOW,
-    "PAUSED": _YELLOW,
-    "INTERRUPTED": _YELLOW,
-    "UNAVAILABLE": _RED,
-    "FAILED": _RED,
-    "ERROR": _RED,
-    "DISABLED": _DIM,
+    "READY": "success", "ACTIVE": "success", "COMPLETED": "success", "PASSED": "success", "OK": "success",
+    "UNVERIFIED": "warning", "COOLDOWN": "warning", "PAUSED": "warning", "INTERRUPTED": "warning",
+    "WARN": "warning",
+    "UNAVAILABLE": "danger", "FAILED": "danger", "ERROR": "danger",
+    "ENABLED": "neutral", "DISABLED": "neutral",
 }
 
 
-def supports_color(no_color: bool = False) -> bool:
-    """Return whether ANSI styling should be applied to stdout."""
+def theme() -> str:
+    """"light" when the terminal says its background is light (COLORFGBG), else "dark"."""
+    background = os.environ.get("COLORFGBG", "").rsplit(";", 1)[-1]
+    return "light" if background in ("7", "15") else "dark"
+
+
+def truecolor() -> bool:
+    """Whether the terminal takes 24-bit colour (most modern ones say so in the environment)."""
+    return (
+        os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+        or bool(os.environ.get("WT_SESSION"))
+        or os.environ.get("TERM_PROGRAM") in ("vscode", "iTerm.app", "WezTerm", "ghostty")
+    )
+
+
+def _rgb(hex_color: str) -> str:
+    return ";".join(str(int(hex_color[i:i + 2], 16)) for i in (1, 3, 5))
+
+
+def _sgr(role: str) -> str:
+    """The escape sequence for a token role ("accent", "success", "warning_soft" ...) or "bold"."""
+    if role == "bold":
+        return _BOLD
+    soft = role.endswith("_soft")
+    if truecolor():
+        return f"\033[{48 if soft else 38};2;{_rgb(TOKENS[theme()][role])}m"
+    return "" if soft else f"\033[{_BASIC[role]}m"
+
+def supports_color(no_color: bool = False, stream=None) -> bool:
+    """Return whether ANSI styling should be applied to ``stream`` (default: stdout)."""
     if no_color or os.environ.get("NO_COLOR"):
         return False
     if os.environ.get("FORCE_COLOR"):
@@ -67,7 +103,7 @@ def supports_color(no_color: bool = False) -> bool:
     if os.environ.get("TERM") == "dumb":
         return False
     try:
-        if not sys.stdout.isatty():
+        if not (stream or sys.stdout).isatty():
             return False
     except (AttributeError, ValueError):
         return False
@@ -123,15 +159,32 @@ def _clean(value: object, limit: int | None = None) -> str:
     return text
 
 
-def _style(text: str, *codes: str, use_color: bool) -> str:
-    if not use_color or not codes:
-        return text
-    return "".join(codes) + text + _RESET
+def style(text: str, *roles: str, use_color: bool) -> str:
+    """Wrap ``text`` in the token roles given ("bold", "accent", "muted", "success" ...)."""
+    codes = "".join(_sgr("text_muted" if r == "muted" else r) for r in roles) if use_color else ""
+    return codes + text + _RESET if codes else text
+
+
+def tone(label: str) -> str:
+    return _BADGE_TONES.get(label.upper(), "neutral")
 
 
 def _badge(label: str, use_color: bool) -> str:
+    """Plain: ``[READY]``. Colour: a soft tint with coloured text in sentence case, no border."""
     text = _clean(label or "unknown").upper()
-    return _style(f"[{text}]", _BADGE_TONES.get(text, _CYAN), _BOLD, use_color=use_color)
+    if use_color and truecolor():
+        return style(f" {text.capitalize()} ", tone(text) + "_soft", tone(text), "bold", use_color=True)
+    return style(f"[{text}]", tone(text), "bold", use_color=use_color)
+
+
+def status_word(label: str, use_color: bool) -> str:
+    """A status cell without brackets (doctor's OK / WARN / ERROR): coloured, or left as is."""
+    return style(label, tone(label), "bold", use_color=use_color)
+
+
+def heading(text: str, use_color: bool) -> str:
+    """Section headings are bold primary text; the accent is kept for what to do next."""
+    return style(text, "bold", use_color=use_color)
 
 
 def _visible_len(text: str) -> int:
@@ -167,17 +220,19 @@ def render_table(
         for i, header in enumerate(headers)
     ]
 
+    rule = style("│", "muted", use_color=use_color)
+
     def join(cells: list[str]) -> str:
-        return " │ ".join(_pad(c, widths[i]) for i, c in enumerate(cells)).rstrip()
+        return f" {rule} ".join(_pad(c, widths[i]) for i, c in enumerate(cells)).rstrip()
 
     lines: list[str] = []
     if title:
-        lines.append(_style(title, _BOLD, _CYAN, use_color=use_color))
-    lines.append(join([_style(h, _BOLD, use_color=use_color) for h in headers]))
-    lines.append("─┼─".join("─" * width for width in widths))
+        lines.append(heading(title, use_color))
+    lines.append(join([style(h, "text_secondary", "bold", use_color=use_color) for h in headers]))
+    lines.append(style("─┼─".join("─" * width for width in widths), "muted", use_color=use_color))
     lines.extend(join(row) for row in body)
     if not body:
-        lines.append(_style("(no rows)", _DIM, use_color=use_color))
+        lines.append(style("(no rows)", "muted", use_color=use_color))
     return _finalize(lines)
 
 
@@ -241,48 +296,51 @@ def _progress_bar(completed: int, total: int, use_color: bool, width: int = 24) 
         return f"{'·' * width} no plan steps"
     filled = width * completed // total
     bar = "█" * filled + "░" * (width - filled)
-    tone = _GREEN if completed == total else _CYAN
-    return f"{_style(bar, tone, use_color=use_color)} {completed}/{total}"
+    # In progress the bar is "where you are" (accent); once every step is done it is a success.
+    return f"{style(bar, 'success' if completed == total else 'accent', use_color=use_color)} {completed}/{total}"
 
 
 def render_status_panel(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Structured session summary for ``plumbcode status``."""
 
-    def heading(text: str) -> str:
-        return _style(text, _BOLD, _CYAN, use_color=use_color)
+    def head(text: str) -> str:
+        return heading(text, use_color)
 
     lines = [
-        heading("Session"),
-        f"  ID:        {_clean(checkpoint.session_id)}",
+        head("Session"),
+        f"  ID:        {style(_clean(checkpoint.session_id), 'muted', use_color=use_color)}",
         f"  Status:    {_badge(checkpoint.display_status, use_color)}",
-        f"  Provider:  {_clean(checkpoint.active_provider or '(none)')}",
+        f"  Provider:  {style(_clean(checkpoint.active_provider or '(none)'), 'accent', use_color=use_color)}",
         f"  Handovers: {len(checkpoint.handover_history)}",
     ]
     if checkpoint.pause_reason:
         lines.append(f"  Reason:    {_clean(checkpoint.pause_reason, 160)}")
 
-    lines += ["", heading("Goal"), f"  {_clean(checkpoint.goal)}"]
+    lines += ["", head("Goal"), f"  {_clean(checkpoint.goal)}"]
 
     total = len(checkpoint.plan)
     completed = sum(1 for step in checkpoint.plan if step.status == "completed")
-    lines += ["", heading("Plan"), f"  {_progress_bar(completed, total, use_color)}"]
-    marks = {"completed": "✓", "failed": "✗"}
+    lines += ["", head("Plan"), f"  {_progress_bar(completed, total, use_color)}"]
+    marks = {"completed": ("✓", "success"), "failed": ("✗", "danger")}
     for step in checkpoint.plan:
+        mark, mark_tone = marks.get(step.status, ("○", "muted"))
         lines.append(
-            f"  {marks.get(step.status, '○')} [{_clean(step.id)}] "
-            f"{_clean(step.description)} ({_clean(step.status)})"
+            f"  {style(mark, mark_tone, use_color=use_color)} "
+            + style(f"[{_clean(step.id)}]", "muted", use_color=use_color)
+            + f" {_clean(step.description)} "
+            + style(f"({_clean(step.status)})", "muted", use_color=use_color)
         )
 
     snapshot = checkpoint.workspace
     changed = set(snapshot.changed_files) | set(snapshot.untracked_files)
     lines += [
         "",
-        heading("Workspace"),
+        head("Workspace"),
         f"  Branch:        {_clean(snapshot.branch or '(unknown)')}",
         f"  Changed files: {len(changed)}",
         "",
-        heading("Next action"),
-        f"  {_clean(checkpoint.next_action or '(none)')}",
+        head("Next action"),
+        f"  {style(_clean(checkpoint.next_action or '(none)'), 'accent', use_color=use_color)}",
     ]
     return _finalize(lines)
 
@@ -321,12 +379,12 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
     initial = history[0].from_provider if history else checkpoint.active_provider
 
     lines = [
-        _style("Handover timeline", _BOLD, _CYAN, use_color=use_color),
-        f"Session {_clean(checkpoint.session_id)}",
+        heading("Handover timeline", use_color),
+        style(f"Session {_clean(checkpoint.session_id)}", "muted", use_color=use_color),
         f"Goal: {_clean(checkpoint.goal, 100)}",
         "",
-        "  ● Start ─► "
-        + _style(_clean(initial or "(none)"), _BOLD, use_color=use_color),
+        style("  ● Start ─► ", "muted", use_color=use_color)
+        + style(_clean(initial or "(none)"), "bold", use_color=use_color),
     ]
 
     # (timestamp, rendered lines); entries without a readable time sort last.
@@ -335,11 +393,11 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
 
     for outcome in checkpoint.command_outcomes:
         rendered = [
-            f"  ├─ [{_short_time(outcome.timestamp)}] "
-            f"{_badge(outcome.status, use_color)} {_clean(_short_command(outcome.command), 72)}"
+            style(f"  ├─ [{_short_time(outcome.timestamp)}]", "muted", use_color=use_color)
+            + f" {_badge(outcome.status, use_color)} {_clean(_short_command(outcome.command), 72)}"
         ]
         if outcome.summary:
-            rendered.append(f"  │    {_clean(outcome.summary, 160)}")
+            rendered.append(style("  │    ", "muted", use_color=use_color) + _clean(outcome.summary, 160))
         entries.append((_parse_time(outcome.timestamp) or latest, rendered))
 
     for event in history:
@@ -347,28 +405,29 @@ def render_handover_timeline(checkpoint: Checkpoint, use_color: bool = False) ->
             f"{_clean(event.from_provider or '(none)')} → "
             f"{_clean(event.to_provider or 'paused')}"
         )
+        bar = style("  │    ", "muted", use_color=use_color)
         rendered = [
-            f"  ├─ [{_short_time(event.timestamp)}] Handover "
-            + _style(arrow, _YELLOW, _BOLD, use_color=use_color),
-            f"  │    Reason: {_clean(event.reason or 'handover', 160)}",
+            style(f"  ├─ [{_short_time(event.timestamp)}]", "muted", use_color=use_color)
+            + " Handover "
+            + style(arrow, "warning", "bold", use_color=use_color),
+            f"{bar}Reason: {_clean(event.reason or 'handover', 160)}",
         ]
         if event.cooldown_seconds:
-            rendered.append(
-                f"  │    Cooldown: {_format_duration(event.cooldown_seconds)}"
-            )
+            rendered.append(f"{bar}Cooldown: {_format_duration(event.cooldown_seconds)}")
         entries.append((_parse_time(event.timestamp) or latest, rendered))
 
     for _, rendered in sorted(entries, key=lambda entry: entry[0]):
         lines.extend(rendered)
 
     lines.append(
-        f"  └─ Current: {_badge(checkpoint.display_status, use_color)} "
-        f"@ {_clean(checkpoint.active_provider or '(none)')}"
+        style("  └─", "muted", use_color=use_color)
+        + f" Current: {_badge(checkpoint.display_status, use_color)} "
+        f"@ {style(_clean(checkpoint.active_provider or '(none)'), 'accent', use_color=use_color)}"
     )
     if checkpoint.pause_reason:
         lines.append(f"       Reason: {_clean(checkpoint.pause_reason, 160)}")
     if checkpoint.next_action and checkpoint.status != "completed":
-        lines.append(f"       Next:   {_clean(checkpoint.next_action, 160)}")
+        lines.append(f"       Next:   {style(_clean(checkpoint.next_action, 160), 'accent', use_color=use_color)}")
     return _finalize(lines)
 
 
@@ -381,15 +440,16 @@ def render_streaming_event(event: dict, use_color: bool = False) -> str:
         suffix = f" — {step}" if step else ""
         return _finalize(
             [
-                f"▶ {_style(provider, _BOLD, _CYAN, use_color=use_color)} running{suffix}"
+                f"{style('▶', 'accent', use_color=use_color)} "
+                f"{style(provider, 'bold', 'accent', use_color=use_color)} running{suffix}"
             ]
         )
     if kind == "handover":
         src = _clean(str(event.get("from") or "(none)"))
         dst = _clean(str(event.get("to") or "paused"))
         reason = _clean(str(event.get("reason") or "handover"), 140)
-        arrow = _style(f"{src} → {dst}", _YELLOW, _BOLD, use_color=use_color)
-        return _finalize([f"↻ Handover {arrow}: {reason}"])
+        arrow = style(f"{src} → {dst}", "warning", "bold", use_color=use_color)
+        return _finalize([f"{style('↻', 'warning', use_color=use_color)} Handover {arrow}: {reason}"])
 
     provider = _clean(str(event.get("provider") or "(none)"))
     status = str(event.get("status") or "unknown")
@@ -401,11 +461,11 @@ def render_streaming_event(event: dict, use_color: bool = False) -> str:
 
 def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> str:
     """Render a full interactive handover replay summary for ``plumbcode resume --replay``."""
-    def heading(text: str) -> str:
-        return _style(text, _BOLD, _CYAN, use_color=use_color)
+    def head(text: str) -> str:
+        return heading(text, use_color)
 
     lines = [
-        heading("Handover replay"),
+        head("Handover replay"),
         f"Session:  {_clean(checkpoint.session_id)}",
         f"Goal:     {_clean(checkpoint.goal, 120)}",
         f"Status:   {_badge(checkpoint.display_status, use_color)}",
@@ -415,10 +475,10 @@ def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> s
     ]
 
     if checkpoint.workspace.diff_stat:
-        lines += ["", heading("Workspace diff stat"), f"  {_clean(checkpoint.workspace.diff_stat, 200)}"]
+        lines += ["", head("Workspace diff stat"), f"  {_clean(checkpoint.workspace.diff_stat, 200)}"]
 
     if checkpoint.decisions:
-        lines += ["", heading("Recorded decisions")]
+        lines += ["", head("Recorded decisions")]
         for decision in checkpoint.decisions:
             lines.append(f"  - {_clean(decision, 160)}")
 
@@ -428,12 +488,13 @@ def render_handover_replay(checkpoint: Checkpoint, use_color: bool = False) -> s
     if interrupted:
         lines += [
             "",
-            _style("Verification required before retrying:", _YELLOW, _BOLD, use_color=use_color),
+            style("Verification required before retrying:", "warning", "bold", use_color=use_color),
         ]
         for outcome in interrupted:
             lines.append(f"  ! {_clean(outcome.command, 100)} ({_clean(outcome.status)})")
 
     if checkpoint.next_action:
-        lines += ["", heading("Next action"), f"  {_clean(checkpoint.next_action, 180)}"]
+        lines += ["", head("Next action"),
+                  f"  {style(_clean(checkpoint.next_action, 180), 'accent', use_color=use_color)}"]
 
     return _finalize(lines)

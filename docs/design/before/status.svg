@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="729" height="459" viewBox="0 0 729 459" role="img" aria-label="plumbcode status">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode status</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#3a96dd" font-weight="bold">Session</text>
+<text x="16.0" y="63" fill="#ecedf0">  ID:        2026-12-13T13-27-35-575138+00-00</text>
+<text x="16.0" y="82" fill="#ecedf0">  Status:    </text>
+<text x="125.2" y="82" fill="#13a10e" font-weight="bold">[COMPLETED]</text>
+<text x="16.0" y="101" fill="#ecedf0">  Provider:  simulated-codex</text>
+<text x="16.0" y="120" fill="#ecedf0">  Handovers: 1</text>
+<text x="16.0" y="158" fill="#3a96dd" font-weight="bold">Goal</text>
+<text x="16.0" y="177" fill="#ecedf0">  Fix CSV parser dropping the final row when input has no trailing newline</text>
+<text x="16.0" y="215" fill="#3a96dd" font-weight="bold">Plan</text>
+<text x="16.0" y="234" fill="#ecedf0">  </text>
+<text x="32.8" y="234" fill="#13a10e">████████████████████████</text>
+<text x="234.4" y="234" fill="#ecedf0"> 3/3</text>
+<text x="16.0" y="253" fill="#ecedf0">  ✓ [step-0] Reproduce failing regression for final row without newline (completed)</text>
+<text x="16.0" y="272" fill="#ecedf0">  ✓ [step-1] Fix EOF flush in src/csv_reader.py (completed)</text>
+<text x="16.0" y="291" fill="#ecedf0">  ✓ [step-2] Run full parser test suite (completed)</text>
+<text x="16.0" y="329" fill="#3a96dd" font-weight="bold">Workspace</text>
+<text x="16.0" y="348" fill="#ecedf0">  Branch:        fix/csv-eof</text>
+<text x="16.0" y="367" fill="#ecedf0">  Changed files: 2</text>
+<text x="16.0" y="405" fill="#3a96dd" font-weight="bold">Next action</text>
+<text x="16.0" y="424" fill="#ecedf0">  Run the full parser suite.</text>
+</g>
+</svg>

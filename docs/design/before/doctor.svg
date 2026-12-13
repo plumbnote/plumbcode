@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="956" height="288" viewBox="0 0 956 288" role="img" aria-label="plumbcode doctor">
+<rect width="100%" height="100%" rx="8" fill="#0e0f12"/>
+<text x="16" y="22" fill="#8d919b" font-family="system-ui,sans-serif" font-size="12">plumbcode doctor</text>
+<g font-family="Cascadia Mono,Consolas,Menlo,monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="44" fill="#3a96dd" font-weight="bold">PlumbCode doctor — 3 ok, 6 warn, 0 error</text>
+<text x="16.0" y="63" fill="#ecedf0" font-weight="bold">Category</text>
+<text x="83.2" y="63" fill="#ecedf0">    │ </text>
+<text x="133.6" y="63" fill="#ecedf0" font-weight="bold">Check</text>
+<text x="175.6" y="63" fill="#ecedf0">                  │ </text>
+<text x="343.6" y="63" fill="#ecedf0" font-weight="bold">Status</text>
+<text x="394.0" y="63" fill="#ecedf0"> │ </text>
+<text x="419.2" y="63" fill="#ecedf0" font-weight="bold">Detail</text>
+<text x="16.0" y="82" fill="#ecedf0">────────────┼────────────────────────┼────────┼──────────────────────────────────────────────────────────────…</text>
+<text x="16.0" y="101" fill="#ecedf0">workspace   │ git                    │ OK     │ branch=fix/csv-eof, 2 modified/untracked</text>
+<text x="16.0" y="120" fill="#ecedf0">config      │ trust                  │ WARN   │ config runs commands you have not trusted yet (review: `plumb…</text>
+<text x="16.0" y="139" fill="#ecedf0">config      │ .plumbcode/config.json │ OK     │ multi-provider, order=simulated-claude-code, simulated-codex,…</text>
+<text x="16.0" y="158" fill="#ecedf0">plumbcenter │ providers.json         │ WARN   │ not found at /tmp/plumbcode\home\providers.json (optional; se…</text>
+<text x="16.0" y="177" fill="#ecedf0">quota       │ simulated-claude-code  │ WARN   │ cooling down (892s remaining)</text>
+<text x="16.0" y="196" fill="#ecedf0">provider    │ simulated-codex        │ WARN   │ no adapter</text>
+<text x="16.0" y="215" fill="#ecedf0">provider    │ simulated-ollama       │ WARN   │ no adapter</text>
+<text x="16.0" y="234" fill="#ecedf0">sessions    │ checkpoints            │ OK     │ 1 readable session(s)</text>
+<text x="16.0" y="253" fill="#ecedf0">routing     │ eligibility            │ WARN   │ no provider is ready to run. Install one (see the provider ro…</text>
+</g>
+</svg>

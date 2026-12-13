@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import sys
 
+from plumbcode.ui import style
+
 # topic -> (title, summary, [(explanation, command or "")])
 TOPICS: dict[str, tuple[str, str, list[tuple[str, str]]]] = {
     "first-run": ("First run", "See a full handover in a throwaway repo. No account, key or config.", [
@@ -82,37 +84,45 @@ TOPICS: dict[str, tuple[str, str, list[tuple[str, str]]]] = {
 }
 
 
-def render(topic: str) -> str:
+def render(topic: str, use_color: bool = False) -> str:
+    """One guide as Markdown-like text; colour only adds weight (title) and the accent (commands)."""
     title, summary, steps = TOPICS[topic]
-    lines = [f"# {title}", "", summary, ""]
+    lines = [style(f"# {title}", "bold", use_color=use_color), "", summary, ""]
     for i, (text, command) in enumerate(steps, 1):
-        lines.append(f"{i}. {text}")
+        lines.append(f"{style(f'{i}.', 'muted', use_color=use_color)} {text}")
         if command:
-            lines.append(f"   $ {command}")
+            lines.append(f"   {style('$', 'muted', use_color=use_color)} {style(command, 'accent', use_color=use_color)}")
     return "\n".join(lines) + "\n"
 
 
-def overview() -> str:
-    lines = ["PlumbCode guides. Run: plumbcode guide TOPIC", ""]
-    lines += [f"  {name:<10} {title}: {summary}" for name, (title, summary, _) in TOPICS.items()]
+def overview(use_color: bool = False) -> str:
+    lines = [style("PlumbCode guides", "bold", use_color=use_color)
+             + ". Run: " + style("plumbcode guide TOPIC", "accent", use_color=use_color), ""]
+    lines += [f"  {style(f'{name:<10}', 'bold', use_color=use_color)} {title}: "
+              + style(summary, "muted", use_color=use_color)
+              for name, (title, summary, _) in TOPICS.items()]
     return "\n".join(lines) + "\n"
 
 
-def run(topic: str | None, print_all: bool = False, stdin=None, stdout=None) -> int:
+def run(topic: str | None, print_all: bool = False, stdin=None, stdout=None, use_color: bool = False) -> int:
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     if topic is None:
-        stdout.write(overview())
+        stdout.write(overview(use_color))
         return 0
     if topic not in TOPICS:
         print(f"plumbcode: error: no guide called {topic!r}. Topics: {', '.join(TOPICS)}", file=sys.stderr)
         return 2
     if print_all or not stdin.isatty():
-        stdout.write(render(topic))
+        stdout.write(render(topic, use_color))
         return 0
     title, summary, steps = TOPICS[topic]
-    stdout.write(f"{title}: {summary}\nPress Enter for the next step, q then Enter to stop.\n")
+    stdout.write(f"{style(title, 'bold', use_color=use_color)}: {summary}\n"
+                 + style("Press Enter for the next step, q then Enter to stop.", "muted", use_color=use_color) + "\n")
     for i, (text, command) in enumerate(steps, 1):
-        stdout.write(f"\nStep {i}/{len(steps)}: {text}\n" + (f"  $ {command}\n" if command else ""))
+        step = style(f"Step {i}/{len(steps)}", "muted", use_color=use_color)
+        stdout.write(f"\n{step}  {text}\n")
+        if command:
+            stdout.write(f"  {style('$', 'muted', use_color=use_color)} {style(command, 'accent', use_color=use_color)}\n")
         stdout.flush()
         if i < len(steps) and stdin.readline().strip().lower() in ("q", "quit"):
             break

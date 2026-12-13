@@ -30,6 +30,7 @@ from plumbcode.ui import (
     render_table,
     render_status_panel,
     render_streaming_event,
+    style,
     supports_color,
 )
 from plumbcode.wizard import run_init_wizard
@@ -67,6 +68,24 @@ def _workspace(value: str) -> Path:
     return Path(value).resolve()
 
 
+_NO_COLOR = False  # set by main() from --no-color, so errors printed outside a command obey it too
+
+
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """argparse's layout, with bold section headings when the terminal takes colour."""
+
+    def start_section(self, heading):
+        if heading and supports_color(no_color="--no-color" in sys.argv[1:]):
+            heading = style(heading[:1].upper() + heading[1:], "bold", use_color=True)
+        super().start_section(heading)
+
+    def _format_action(self, action):
+        text = super()._format_action(action)
+        if action.nargs == argparse.PARSER:  # drop the lone "COMMAND" row above the command list
+            text = text.split("\n", 1)[1]
+        return text
+
+
 def _fail(message: object, code: int = EXIT_USAGE) -> int:
     """Print an actionable error to stderr and return the exit code."""
     text = str(message)
@@ -74,7 +93,8 @@ def _fail(message: object, code: int = EXIT_USAGE) -> int:
         text += '. Start one with: plumbcode start --goal "..." --plan "..."'
     elif text.startswith("Checkpoint not found"):
         text += ". List sessions with: plumbcode history"
-    print(f"plumbcode: error: {text}", file=sys.stderr)
+    prefix = style("plumbcode: error:", "danger", "bold", use_color=not _NO_COLOR and supports_color(stream=sys.stderr))
+    print(f"{prefix} {text}", file=sys.stderr)
     return code
 
 
@@ -711,7 +731,7 @@ def _cmd_skill(args: argparse.Namespace) -> int:
 
 
 def _cmd_guide(args: argparse.Namespace) -> int:
-    return guide.run(args.topic, print_all=args.print_all)
+    return guide.run(args.topic, print_all=args.print_all, use_color=_use_color(args))
 
 
 def _cmd_update_check(args: argparse.Namespace) -> int:
@@ -768,7 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
             "2 bad input, config or untrusted config, no session, corrupt state; "
             "3 no provider CLI could start, provider network failure, I/O error, busy workspace; 130 interrupted."
         ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_HelpFormatter,
     )
     parser.add_argument(
         "--version",
@@ -790,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show the traceback when PlumbCode fails (or set PLUMB_DEBUG=1)",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, title="commands", metavar="COMMAND")
     # The global flags also work after the subcommand (`plumbcode status --workspace X`).
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workspace", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
@@ -799,6 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add(*a, **k):
         k.setdefault("description", k.get("help"))  # `plumbcode <cmd> --help` says what <cmd> does
+        k.setdefault("formatter_class", _HelpFormatter)
         return sub.add_parser(*a, parents=[common], **k)
 
     trust_help = "Trust the commands in .plumbcode/config.json (command, extra_args, verify_command, hooks) and run them"
@@ -1009,6 +1030,8 @@ def main(argv: list[str] | None = None) -> int:
     _tolerate_unencodable_output()
     parser = build_parser()
     args = parser.parse_args(argv)
+    global _NO_COLOR
+    _NO_COLOR = bool(getattr(args, "no_color", False))
     if updater.should_auto_check(args.command):
         updater.start_background_check()  # daemon thread: never delays or blocks the command
     try:

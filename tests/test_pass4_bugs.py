@@ -14,7 +14,7 @@ from plumbcode.git_utils import capture_workspace_snapshot
 from plumbcode.models import Checkpoint, ProjectConfig
 from plumbcode.providers import ProviderRouter, save_config
 from plumbcode.quota import parse_retry_after
-from plumbcode.ui import _BADGE_TONES, _YELLOW
+from plumbcode.ui import _BADGE_TONES
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -87,8 +87,8 @@ def test_snapshot_never_runs_a_filter_defined_in_the_repo_config(tmp_path):
     assert "f.txt" in snap.changed_files
 
 
-def test_unverified_badge_is_yellow():
-    assert _BADGE_TONES.get("UNVERIFIED") == _YELLOW
+def test_unverified_badge_is_a_warning():
+    assert _BADGE_TONES.get("UNVERIFIED") == "warning"
 
 
 def test_epoch_reset_time_is_measured_from_now():
