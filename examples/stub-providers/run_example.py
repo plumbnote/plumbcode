@@ -28,7 +28,9 @@ from pathlib import Path
 brief = sys.stdin.read()
 assert "add" in brief, "the brief should name the goal"
 src = Path("calc.py")
-src.write_text(src.read_text().replace("return a - b", "return a + b"))
+# The new line has a different length on purpose: Python trusts a cached calc.pyc whose source
+# size and mtime second still match, and the first test run happened within this same second.
+src.write_text(src.read_text().replace("return a - b", "return a + b  # fixed"))
 print("Fixed add() in calc.py")
 '''
 
