@@ -12,7 +12,7 @@
 
 When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
 
-**Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Look and feel](docs/UI_AUDIT.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
+**Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [App (TUI)](docs/TUI.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Look and feel](docs/UI_AUDIT.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
 
 ## Install
 
@@ -43,6 +43,22 @@ plumbcode demo
 ```
 
 No account, API key or config needed. It takes a few seconds and runs anywhere. `plumbcode guide` then walks you through each workflow step by step (`plumbcode guide setup`, `session`, `local`, `agent`, `reports`, `ci`). PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
+
+## The app
+
+```bash
+pipx install "plumbcode[tui]"
+plumbcode tui
+```
+
+`plumbcode tui` (or `plumbcode-tui`) is a full-screen terminal app over the same sessions: the
+workspace, task, goal and plan; which agent CLIs are ready; live output while an agent runs; the
+diff and the test evidence. `n` starts a session, `r` runs it, Enter on an agent hands the session
+to that agent, `h` hands over, `?` opens the guides. Textual is an optional extra, so the CLI keeps
+zero runtime dependencies; without it `plumbcode tui` prints the install command. See
+[The app](docs/TUI.md).
+
+![PlumbCode app](docs/design/tui-dark.svg)
 
 ## Use it from Claude, Cursor, VS Code or your terminal agent
 
@@ -253,6 +269,7 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
 | `plumbcode doctor` | Verify Git workspace, `~/.plumbnote/providers.json` (`PLUMBNOTE_HOME`), keyring credentials, and provider/quota health |
 | `plumbcode report` | Export the session & handover ledger plus each session's result as text, JSON, Markdown, HTML or JUnit XML (`--format`, `--output FILE`); `--out DIR` writes `report.html`, `report.json`, `junit.xml` and `report.md` ([Reports](docs/REPORTS.md)) |
+| `plumbcode tui` | Full-screen terminal app: session, plan, agents, live output, diff and test evidence; start, run and hand over from it (needs `plumbcode[tui]`; [The app](docs/TUI.md)) |
 | `plumbcode guide` | Step-by-step guides for the main workflows (`plumbcode guide TOPIC`, `--print` for all steps at once) |
 | `plumbcode update-check` | Check GitHub for a newer release now; `--off` / `--on` the daily check, `--status` ([Privacy](docs/PRIVACY.md)) |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
