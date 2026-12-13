@@ -92,8 +92,6 @@ runs:
           demo)
             ws="$RUNNER_TEMP/plumbcode-demo"
             rm -rf "$ws"
-            git config --global user.name >/dev/null || git config --global user.name "PlumbCode Action"
-            git config --global user.email >/dev/null || git config --global user.email "plumbcode-action@example.invalid"
             "$PC_PY" -m plumbcode --no-color demo --dir "$ws" --keep
             code=$? ;;
           report)

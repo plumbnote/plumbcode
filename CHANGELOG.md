@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `plumbcode report` writes HTML and JUnit XML too (`--format html|junit`), and `--out DIR` writes `report.html`, `report.json`, `junit.xml` and `report.md` at once. JSON and Markdown reports now also list each session's result; the existing ledger keys are unchanged.
+- `plumbcode guide`: step-by-step walkthroughs of the main workflows.
+- MCP server: resources (guides, full CLI help, config JSON Schema, example configs), three prompts (`check_setup`, `review_handover`, `continue_session`), server `instructions`, and a `get_reference` tool for clients that only support tools.
+- Update check: at most once a day in an interactive terminal, PlumbCode asks GitHub for the latest release in the background and says when a newer one exists. Off with `plumbcode update-check --off` or `PLUMBCODE_NO_UPDATE_CHECK=1`; never in CI or for `plumbcode mcp`.
+- A GitHub Action (`action.yml`) that runs the offline demo or reports recorded sessions, with a job summary and a pull request comment.
+- Claude Code plugin and marketplace (`plugins/plumbcode`, `.claude-plugin/marketplace.json`), MCP Registry metadata (`server.json`) and a publish job after the PyPI upload.
+- Documentation site (GitHub Pages, `docs/`) with a quickstart, guides, privacy page, blog and a measured benchmark (`scripts/benchmark.py`); runnable `examples/`; SUPPORT, ROADMAP and CODE_OF_CONDUCT.
+
 ## [1.2.0] - Unreleased
 
 ### Upgrade notes
