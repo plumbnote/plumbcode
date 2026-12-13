@@ -35,7 +35,7 @@ class TestPackagingAndInstallSmoke:
         assert meta["name"] == "plumbcode"
         # The version has one source, plumbcode.__version__; pyproject.toml reads it from there.
         assert meta["version_attr"] == "plumbcode.__version__"
-        assert __version__ == "1.3.0"
+        assert __version__ == "1.3.1"
         assert meta["script"] == "plumbcode.cli:main"
         assert meta["has_dependencies"] == "no"
 
@@ -54,7 +54,7 @@ class TestPackagingAndInstallSmoke:
             check=False,
         )
         assert ver.returncode == 0
-        assert ver.stdout.strip() == "plumbcode 1.3.0"
+        assert ver.stdout.strip() == "plumbcode 1.3.1"
 
         demo = subprocess.run(
             [sys.executable, "-m", "plumbcode", "demo", "--json"],
@@ -122,7 +122,7 @@ class TestPackagingAndInstallSmoke:
             check=False,
         )
         assert ver.returncode == 0
-        assert ver.stdout.strip() == "plumbcode 1.3.0"
+        assert ver.stdout.strip() == "plumbcode 1.3.1"
 
     def test_release_files_exist_and_are_privacy_scrubbed(self):
         required_docs = [

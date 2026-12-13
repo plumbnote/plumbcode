@@ -2,7 +2,7 @@
 #   irm https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.ps1 | iex
 #
 # Env overrides:
-#   PLUMBCODE_REF     git ref to install (default: the v1.3.0 release tag; "main" for unreleased code)
+#   PLUMBCODE_REF     git ref to install (default: the v1.3.1 release tag; "main" for unreleased code)
 #   PLUMBCODE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBCODE_REF)
 #   PLUMBCODE_NO_SHORTCUT=1  skip the Start Menu shortcut to the full-screen app
 #   PLUMBCODE_HOME    venv location when neither pipx nor uv is available (default: %LOCALAPPDATA%\plumbcode)
@@ -11,7 +11,7 @@
 & {
     $ErrorActionPreference = 'Stop'
 
-    $ref = if ($env:PLUMBCODE_REF) { $env:PLUMBCODE_REF } else { 'v1.3.0' }
+    $ref = if ($env:PLUMBCODE_REF) { $env:PLUMBCODE_REF } else { 'v1.3.1' }
     if ($ref -eq 'main') { Write-Host 'plumbcode-install: note: installing the unreleased main branch (beta); unset PLUMBCODE_REF to install the latest release' }
     $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "plumbcode[tui] @ git+https://github.com/plumbnote/plumbcode.git@$ref" }
 

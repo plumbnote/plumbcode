@@ -1,6 +1,6 @@
 {
   "name": "plumbcode",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Check which AI coding CLIs are ready and read PlumbCode session status and handover briefs (read-only MCP server plus a skill).",
   "author": { "name": "Nikolas Stepan / Plumbnote" },
   "homepage": "https://plumbnote.github.io/plumbcode/",

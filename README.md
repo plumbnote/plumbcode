@@ -41,7 +41,7 @@ pipx install "plumbcode[tui]"     # the CLI and the full-screen app
 pipx install plumbcode            # the CLI only, zero runtime dependencies
 ```
 
-You need Python 3.11+ and Git. The two installers install the v1.3.0 release tag; pipx installs the latest release on PyPI. The Windows installer includes the app and adds a **PlumbCode** entry to the Start Menu that opens it; `install.sh` installs the CLI only; on macOS and Linux use `pipx install "plumbcode[tui]"` to get the app as well (see [Installer details](#installer-details)).
+You need Python 3.11+ and Git. The two installers install the v1.3.1 release tag; pipx installs the latest release on PyPI. The Windows installer includes the app and adds a **PlumbCode** entry to the Start Menu that opens it; `install.sh` installs the CLI only; on macOS and Linux use `pipx install "plumbcode[tui]"` to get the app as well (see [Installer details](#installer-details)).
 
 ## The app
 
@@ -132,7 +132,7 @@ plumbcode run --stream                    # runs the first provider, hands over 
 
 ### Installer details
 
-The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the v1.3.0 release tag. `PLUMBCODE_REF=main` installs the unreleased `main` branch instead; do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which 1.2.0 fixes. `install.ps1` installs `plumbcode[tui]` and adds a per-user Start Menu shortcut, `PlumbCode`, that opens the app in a console (no admin rights; `PLUMBCODE_NO_SHORTCUT=1` skips it). `install.sh` installs the CLI without the app. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the v1.3.1 release tag. `PLUMBCODE_REF=main` installs the unreleased `main` branch instead; do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which 1.2.0 fixes. `install.ps1` installs `plumbcode[tui]` and adds a per-user Start Menu shortcut, `PlumbCode`, that opens the app in a console (no admin rights; `PLUMBCODE_NO_SHORTCUT=1` skips it). `install.sh` installs the CLI without the app. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
 
@@ -371,7 +371,7 @@ All optional. PlumbCode has no `.env` file; it reads these from the process envi
 | `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
 | `PLUMBCODE_NO_UPDATE_CHECK` | all commands | `1` turns off the daily check for a newer release on GitHub (also `plumbcode update-check --off`) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never logged) when reporting PlumbCenter credentials |
-| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.3.0`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
+| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.3.1`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
 | `PLUMBCODE_NO_SHORTCUT` | `install.ps1` | `1` skips the Start Menu shortcut to the app |
 
 ## Project structure
