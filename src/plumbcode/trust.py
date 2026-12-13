@@ -1,8 +1,8 @@
 """Workspace trust for repo-supplied commands (in the style of direnv / VS Code workspace trust).
 
 `.plumbcode/config.json` can sit in a cloned repo. Its `command`, `extra_args`,
-`verify_command` and `hooks` fields make PlumbCode execute programs, and `allow_auto_approve` lets
-a CLI approve every tool call, so they only apply after
+`verify_command` and `hooks` fields make PlumbCode execute programs, `allow_auto_approve` lets
+a CLI approve every tool call and a provider's `route` hands it another vendor's API key, so they only apply after
 the user has trusted that exact set of values. The trust record lives in the user's home
 (`<PLUMBNOTE_HOME>/plumbcode-trust.json`), never in the repo, keyed by workspace path and
 pinned to a SHA-256 of the executable fields: any change needs trusting again.
@@ -33,7 +33,7 @@ def executable_fields(config: ProjectConfig) -> dict:
     """Everything in the config that decides what PlumbCode executes."""
     return {
         "providers": {
-            name: {"command": cfg.command, "extra_args": list(cfg.extra_args), "model": cfg.model}
+            name: {"command": cfg.command, "extra_args": list(cfg.extra_args), "model": cfg.model, "route": cfg.route}
             for name, cfg in sorted(config.providers.items())
         },
         "verify_command": config.verify_command,
@@ -52,7 +52,7 @@ def needs_trust(config: ProjectConfig) -> bool:
     if config.verify_command.strip() or any(config.hooks.values()) or config.allow_auto_approve:
         return True
     for name, cfg in config.providers.items():
-        if cfg.extra_args or _pulls_from_registry(cfg.model):
+        if cfg.extra_args or cfg.route or _pulls_from_registry(cfg.model):
             return True
         if cfg.command and cfg.command != BUILTIN_COMMANDS.get(name):
             return True
@@ -112,6 +112,8 @@ def describe(config: ProjectConfig) -> str:
     for name, cfg in sorted(config.providers.items()):
         if _pulls_from_registry(cfg.model):
             lines.append(f"  provider {name} model: {cfg.model} (downloaded from that registry if missing)")
+        if cfg.route:
+            lines.append(f"  provider {name} route: {cfg.route} (the CLI gets that vendor's API key)")
     if config.allow_auto_approve:
         lines.append("  allow_auto_approve: true (CLIs such as Kimi Code approve every tool call)")
     if config.verify_command.strip():

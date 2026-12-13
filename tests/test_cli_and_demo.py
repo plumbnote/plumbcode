@@ -282,6 +282,11 @@ class TestDemoEndToEnd:
         assert "not empty" in capsys.readouterr().err
         assert sorted(p.name for p in tmp_path.iterdir()) == ["precious.txt"]
 
+    def test_demo_without_git_is_a_runtime_error(self, tmp_path: Path, monkeypatch, capsys):
+        monkeypatch.setattr("plumbcode.demo.resolve_executable", lambda name, cwd=None: None)
+        assert main(["demo", "--dir", str(tmp_path / "new")]) == 3
+        assert "git was not found on PATH" in capsys.readouterr().err
+
     def test_demo_keep_says_where_the_repo_is(self, tmp_path: Path, capsys):
         demo_dir = tmp_path / "kept"
         assert main(["demo", "--keep", "--dir", str(demo_dir)]) == 0

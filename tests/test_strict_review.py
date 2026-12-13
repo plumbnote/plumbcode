@@ -289,11 +289,21 @@ def test_local_flag_in_config_cannot_make_a_cloud_provider_local(tmp_path: Path,
         ("http://127.0.0.1:11434", "qwen2.5-coder:14b", True),
         ("0.0.0.0:11434", "qwen2.5-coder:14b", True),
         ("http://gpu-box.example:11434", "qwen2.5-coder:14b", False),
+        ("http://192.168.1.20:11434", "qwen2.5-coder:14b", True),
+        ("http://10.0.0.5:11434", "qwen2.5-coder:14b", True),
+        ("http://172.16.0.9:11434", "qwen2.5-coder:14b", True),
+        ("http://172.32.0.9:11434", "qwen2.5-coder:14b", False),
+        ("http://169.254.10.1:11434", "qwen2.5-coder:14b", True),
+        ("http://[fe80::1]:11434", "qwen2.5-coder:14b", True),
+        ("http://gpu-box.local:11434", "qwen2.5-coder:14b", True),
+        ("http://8.8.8.8:11434", "qwen2.5-coder:14b", False),
+        ("http://100.64.0.1:11434", "qwen2.5-coder:14b", False),
+        ("http://192.168.1.20:11434", "gpt-oss:120b-cloud", False),
         ("http://127.0.0.1:11434", "gpt-oss:120b-cloud", False),
         ("http://127.0.0.1:11434", "kimi-k2:cloud", False),
     ],
 )
-def test_ollama_is_local_only_on_loopback_without_cloud_models(monkeypatch, host, model, local):
+def test_ollama_is_local_on_loopback_or_lan_without_cloud_models(monkeypatch, host, model, local):
     from plumbcode.models import ProviderConfig
 
     monkeypatch.setenv("OLLAMA_HOST", host)
@@ -382,6 +392,28 @@ def test_verify_output_is_redacted_before_it_is_cut(tmp_path: Path):
 def test_other_vendors_keys_are_not_passed_to_a_cli():
     drop = ClaudeCodeAdapter().foreign_secret_env()
     assert "OPENAI_API_KEY" in drop and "ANTHROPIC_API_KEY" not in drop
+
+
+def test_a_provider_route_keeps_only_that_vendors_key():
+    from plumbcode.models import ProviderConfig
+    from plumbcode.providers import CodexAdapter
+
+    routed = CodexAdapter(ProviderConfig(name="codex", display_name="Codex", route="openrouter")).foreign_secret_env()
+    assert "OPENROUTER_API_KEY" not in routed and "OPENAI_API_KEY" not in routed
+    assert "ANTHROPIC_API_KEY" in routed and "GROQ_API_KEY" in routed
+    assert "OPENROUTER_API_KEY" in CodexAdapter(ProviderConfig(name="codex", display_name="Codex")).foreign_secret_env()
+
+
+def test_route_is_validated_and_needs_trust():
+    from plumbcode.models import ProviderConfig
+    from plumbcode.trust import describe, needs_trust
+
+    with pytest.raises(ValueError, match="'route' must be one of"):
+        ProviderConfig.from_dict({"name": "codex", "route": "evil"}, where="providers.codex")
+    config = ProjectConfig.default()
+    assert not needs_trust(config)
+    config.providers["codex"].route = "openrouter"
+    assert needs_trust(config) and "route: openrouter" in describe(config)
 
 
 def test_run_subprocess_drops_env(tmp_path: Path, monkeypatch):

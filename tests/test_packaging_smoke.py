@@ -15,33 +15,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_pyproject_metadata(path: Path) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
-    if sys.version_info >= (3, 11):
-        import tomllib
+    import tomllib
 
-        data = tomllib.loads(text)
-        project = data["project"]
-        return {
-            "name": project["name"],
-            "version_attr": data["tool"]["setuptools"]["dynamic"]["version"]["attr"]
-            if "version" in project.get("dynamic", [])
-            else "",
-            "script": project["scripts"]["plumbcode"],
-            "has_dependencies": "yes" if project.get("dependencies") else "no",
-        }
-
-    # Python 3.10 stdlib fallback (no tomllib in 3.10)
-    def _extract(pattern: str) -> str:
-        match = re.search(pattern, text, re.MULTILINE)
-        assert match, f"Missing expected field matching {pattern!r} in pyproject.toml"
-        return match.group(1)
-
-    has_deps = bool(re.search(r"^\s*dependencies\s*=\s*\[.+\]", text, re.MULTILINE))
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    project = data["project"]
     return {
-        "name": _extract(r'^\s*name\s*=\s*"([^"]+)"'),
-        "version_attr": _extract(r'^\s*version\s*=\s*\{\s*attr\s*=\s*"([^"]+)"'),
-        "script": _extract(r'^\s*plumbcode\s*=\s*"([^"]+)"'),
-        "has_dependencies": "yes" if has_deps else "no",
+        "name": project["name"],
+        "version_attr": data["tool"]["setuptools"]["dynamic"]["version"]["attr"]
+        if "version" in project.get("dynamic", [])
+        else "",
+        "script": project["scripts"]["plumbcode"],
+        "has_dependencies": "yes" if project.get("dependencies") else "no",
     }
 
 

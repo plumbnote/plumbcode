@@ -3,14 +3,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 #
 # Env overrides:
-#   PLUMBCODE_REF     git ref to install (default: main)
+#   PLUMBCODE_REF     git ref to install (default: the v1.2.0 release tag; "main" for unreleased code)
 #   PLUMBCODE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBCODE_REF)
 #   PLUMBCODE_HOME    venv location when neither pipx nor uv is available (default: ~/.local/share/plumbcode)
 set -eu
 
-REF="${PLUMBCODE_REF:-main}"
+REF="${PLUMBCODE_REF:-v1.2.0}"
 if [ "$REF" = main ]; then
-    printf '%s\n' "plumbcode-install: note: installing the unreleased main branch (beta); set PLUMBCODE_REF=<tag> to install a release"
+    printf '%s\n' "plumbcode-install: note: installing the unreleased main branch (beta); unset PLUMBCODE_REF to install the latest release"
 fi
 SRC="${PLUMBCODE_SOURCE:-git+https://github.com/plumbnote/plumbcode.git@$REF}"
 BIN_DIR="$HOME/.local/bin"
@@ -21,12 +21,12 @@ die() { say "error: $*" >&2; exit 1; }
 PY=""
 for cand in python3 python; do
     if command -v "$cand" >/dev/null 2>&1 &&
-        "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+        "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
         PY="$cand"
         break
     fi
 done
-[ -n "$PY" ] || die "Python 3.10+ is required (https://www.python.org/downloads/)."
+[ -n "$PY" ] || die "Python 3.11+ is required (https://www.python.org/downloads/)."
 case "$SRC" in git+*) command -v git >/dev/null 2>&1 || die "git is required (https://git-scm.com/downloads)." ;; esac
 
 if command -v pipx >/dev/null 2>&1; then

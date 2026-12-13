@@ -13,7 +13,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-PlumbCode intentionally has **zero third-party runtime dependencies** (Python 3.10+ standard library only). Keep runtime code dependency-free unless there is an explicit architectural decision to add a dependency.
+PlumbCode intentionally has **zero third-party runtime dependencies** (Python 3.11+ standard library only). Keep runtime code dependency-free unless there is an explicit architectural decision to add a dependency.
 
 ## Pull Request Workflow
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import ipaddress
 import json
 import os
 import urllib.error
@@ -12,6 +13,7 @@ from typing import List, Set, Tuple
 from .checkpoint import CheckpointStore, atomic_write_text, ensure_state_dir, redact_secrets
 from .models import (
     DEFAULT_TIMEOUT_SECONDS,
+    ROUTE_ENV,
     Checkpoint,
     CommandOutcome,
     ProjectConfig,
@@ -95,21 +97,7 @@ def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-VENDOR_SECRET_ENV = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "MOONSHOT_API_KEY",
-    "KIMI_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "GROQ_API_KEY",
-    "OPENROUTER_API_KEY",
-    "MISTRAL_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "XAI_API_KEY",
-    "ZAI_API_KEY",
-)
+VENDOR_SECRET_ENV = tuple(name for names in ROUTE_ENV.values() for name in names)
 
 
 # ── ProviderAdapter base class ───────────────────────────────────────────────
@@ -143,7 +131,8 @@ class ProviderAdapter:
         """Other vendors' API keys: never handed to this CLI (limits what a prompt injection can leak)."""
         if self.own_secret_env is None:
             return set()
-        return set(VENDOR_SECRET_ENV) - set(self.own_secret_env)
+        route = self.config.route if self.config else None
+        return set(VENDOR_SECRET_ENV) - set(self.own_secret_env) - set(ROUTE_ENV.get(route or "", ()))
 
     @property
     def command_name(self) -> str:
@@ -310,6 +299,23 @@ class OpenCodeAdapter(ProviderAdapter):
         return [self.command_name, "run", prompt, *self.extra_args]
 
 
+_PRIVATE_V4 = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def _is_local_host(host: str) -> bool:
+    """Loopback, RFC 1918 private, link-local, or an mDNS `*.local` name (a GPU box on the LAN)."""
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])  # drop an IPv6 zone id (fe80::1%eth0)
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_link_local or (ip.version == 4 and any(ip in n for n in _PRIVATE_V4))
+
+
 class OllamaAdapter(ProviderAdapter):
     name = "ollama"
     display_name = "Ollama"
@@ -319,13 +325,12 @@ class OllamaAdapter(ProviderAdapter):
 
     @property
     def is_local(self) -> bool:
-        """Local only when the server is on loopback and the model is not an Ollama cloud model."""
+        """Local only when the server is on this machine or the local network and the model is not a cloud model."""
         host = urllib.parse.urlsplit(self._server_url()).hostname or ""
-        loopback = host == "localhost" or host == "::1" or host.startswith("127.")
         # Cloud models are tagged `:cloud` or `...-cloud` (e.g. `gpt-oss:120b-cloud`) and run on ollama.com.
         # A `command` pointing at another CLI (say `claude`) does not make it local.
         ollama_cli = os.path.splitext(os.path.basename(self.command_name))[0].lower() == "ollama"
-        return ollama_cli and loopback and not self.model_name.lower().endswith(("-cloud", ":cloud"))
+        return ollama_cli and _is_local_host(host) and not self.model_name.lower().endswith(("-cloud", ":cloud"))
 
     @property
     def model_name(self) -> str:

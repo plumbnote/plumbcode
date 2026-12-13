@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/plumbnote/plumbcode)](https://github.com/plumbnote/plumbcode/releases)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
@@ -27,10 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh
 Or with pipx on any OS:
 
 ```bash
-pipx install git+https://github.com/plumbnote/plumbcode.git
+pipx install git+https://github.com/plumbnote/plumbcode.git@v1.2.0
 ```
 
-You need Python 3.10+ and Git. All three install the `main` branch, which is beta (see [Installer details](#installer-details)).
+You need Python 3.11+ and Git. All three install the v1.2.0 release (see [Installer details](#installer-details)).
 
 ## First run
 
@@ -88,7 +88,7 @@ plumbcode run --stream                    # runs the first provider, hands over 
 
 ### Installer details
 
-The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the current `main` branch, which is unreleased beta code (it reports version 1.2.0, which has no release tag yet). `PLUMBCODE_REF=<tag>` installs a tagged release instead, but do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which `main` fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the v1.2.0 release tag. `PLUMBCODE_REF=main` installs the unreleased `main` branch instead; do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which 1.2.0 fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
 
@@ -218,9 +218,9 @@ Depending on your CLI settings, a non-interactive run may not be allowed to edit
 > **Check permissions and untrusted checkouts before running `plumbcode run`.**
 > - `KimiCodeAdapter` invokes `kimi --print --prompt`, where `--print` implies `--yolo` (auto-approves actions). PlumbCode therefore never routes to Kimi Code automatically (at start or on a handover) unless the config sets `"allow_auto_approve": true`; `--provider kimi-code` still selects it explicitly.
 > - `OllamaAdapter` runs `ollama run`, which prints advisory text without editing files; PlumbCode pauses the session for review (`paused`) instead of marking plan steps completed.
-> - `command`, `extra_args`, `verify_command`, `hooks`, `allow_auto_approve` and an Ollama `model` from another registry (a name with `/`) are read from `.plumbcode/config.json` and executed by `run`, `handover` and `resume --run`. A config that sets any of them beyond the built-in CLI names is **untrusted until you approve it**: PlumbCode shows the commands and asks (on a terminal), or refuses with exit 2 until you run `plumbcode trust` or pass `--trust`. The approval is stored in `~/.plumbnote/plumbcode-trust.json` (not in the repo), pinned to a SHA-256 of those fields, so any change needs approving again. Changes you make with `plumbcode config` keep an already trusted config trusted. `doctor`, `status`, `history` and `timeline` never execute anything from it.
+> - `command`, `extra_args`, `route`, `verify_command`, `hooks`, `allow_auto_approve` and an Ollama `model` from another registry (a name with `/`) are read from `.plumbcode/config.json` and executed by `run`, `handover` and `resume --run`. A config that sets any of them beyond the built-in CLI names is **untrusted until you approve it**: PlumbCode shows the commands and asks (on a terminal), or refuses with exit 2 until you run `plumbcode trust` or pass `--trust`. The approval is stored in `~/.plumbnote/plumbcode-trust.json` (not in the repo), pinned to a SHA-256 of those fields, so any change needs approving again. Changes you make with `plumbcode config` keep an already trusted config trusted. `doctor`, `status`, `history` and `timeline` never execute anything from it.
 > - Headless runs (`claude -p`, `codex exec`) skip each CLI's own workspace-trust prompt, so a repo's `.claude/` settings and hooks, `CLAUDE.md`/`AGENTS.md` instructions and `.mcp.json` servers apply without asking. `plumbcode doctor` warns when such files are present.
-> - Each provider CLI gets your environment minus other vendors' API keys (for example `codex` does not see `ANTHROPIC_API_KEY`; OpenCode, which routes to many vendors, sees all of them). Other credentials such as `GITHUB_TOKEN` or `AWS_*` are still passed.
+> - Each provider CLI gets your environment minus other vendors' API keys (for example `codex` does not see `ANTHROPIC_API_KEY`; OpenCode, which routes to many vendors, sees all of them). If a CLI calls another vendor, say Codex or Kimi Code set up to use OpenRouter, set that provider's `route` (`"route": "openrouter"`; also `anthropic`, `openai`, `moonshot`, `gemini`, `groq`, `mistral`, `deepseek`, `xai`, `zai`) and it keeps that vendor's key too; a `route` needs trust like `command`. Other credentials such as `GITHUB_TOKEN` or `AWS_*` are still passed.
 > - Full multiline handover briefs are delivered via UTF-8 `stdin` and saved to `.plumbcode/handover_brief.md` so Windows `.cmd` shims work cleanly without argument truncation.
 
 All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interruption handling and feed output through `plumbcode.quota.detect_quota_signal` (including automatic `retry-after` duration parsing).
@@ -266,9 +266,9 @@ Errors go to stderr as one line, never a traceback; add `--debug` (or set `PLUMB
 
 In PlumbCode:
 
-- `1`: the session did not complete. That includes `unverified` (exit 0 with no `verify_command`), a failed `verify_command`, a provider error or timeout, a session paused for review or by cooldowns, `handover` or `start` ending with the session paused, `doctor` finding a problem, a failed `demo`, and `q` at the `resume --interactive` prompt.
+- `1`: the session did not complete. That includes `unverified` (exit 0 with no `verify_command`), a failed `verify_command`, a provider error or timeout, a session paused for review or by cooldowns, `handover` or `start` ending with the session paused, `doctor` finding a problem, and a failed `demo`. `q` at the `resume --interactive` prompt cancels and exits `0`.
 - `2`: bad flags or values, a config already present (`init` without `--force`), a missing session or checkpoint, a corrupt state file (the message names it), a `.plumbcode` link that points outside the checkout, no answer on a closed stdin, and a repo config whose commands you have not trusted.
-- `3`: no provider CLI could be started (none installed or found on `PATH`), a network failure reported by the provider CLI, another PlumbCode run holding the workspace, an I/O error, or an internal error.
+- `3`: no provider CLI could be started (none installed or found on `PATH`), `demo` without Git, a network failure reported by the provider CLI, another PlumbCode run holding the workspace, an I/O error, or an internal error.
 - `130`: Ctrl-C, including Ctrl-C while a provider CLI runs (PlumbCode kills it, saves the checkpoint, then exits 130).
 
 ## Multi-provider configuration
@@ -276,10 +276,10 @@ In PlumbCode:
 Project configuration lives at `.plumbcode/config.json`:
 
 - **`provider_order`** — fallback sequence (default: `claude-code`, `codex`, `kimi-code`, `opencode`, `ollama`)
-- **`local_only`** — when `true`, only local providers are eligible; cloud providers are never invoked, including by `run` on a session that started on one. Whether a provider is local is decided by its adapter, not by a config flag: only Ollama counts, and only with a loopback `OLLAMA_HOST` and a model that is not an Ollama cloud model (`:cloud` / `-cloud`)
+- **`local_only`** — when `true`, only local providers are eligible; cloud providers are never invoked, including by `run` on a session that started on one. Whether a provider is local is decided by its adapter, not by a config flag: only Ollama counts, and only with an `OLLAMA_HOST` on this machine or your local network (loopback, RFC 1918 private ranges `10.x`, `172.16-31.x`, `192.168.x`, link-local, or a `*.local` name) and a model that is not an Ollama cloud model (`:cloud` / `-cloud`)
 - **`verify_command`** — optional test command (for example `pytest -q`). PlumbCode runs it itself when a provider hits a limit, so the next provider gets real test output, and again when a provider reports completion. If it fails, the session is paused, not completed. Without it, an exit code of 0 is recorded as `unverified` (exit code 1 from `run`), and plan steps stay as the agent marked them. Set it with `plumbcode config --verify "pytest -q"`.
 - **`allow_auto_approve`** — `false` by default; set `true` to let automatic routing pick CLIs whose headless mode approves every action (Kimi Code)
-- **Per-provider settings** — `enabled`, `cooldown_seconds` (default 900, 5 hours for `claude-code`), `command`, `model`, `timeout_seconds` (default 7200; `0` = no limit; `plumbcode config --timeout PROVIDER SECONDS`), `extra_args`, `capabilities` (display only). Values of the wrong type are rejected with an error that names the file and field.
+- **Per-provider settings** — `enabled`, `cooldown_seconds` (default 900, 5 hours for `claude-code`), `command`, `model`, `timeout_seconds` (default 7200; `0` = no limit; `plumbcode config --timeout PROVIDER SECONDS`), `extra_args`, `route`, `capabilities` (display only). Values of the wrong type are rejected with an error that names the file and field.
 
 Cooldown timestamps persist in `.plumbcode/provider_state.json`. Atomic session checkpoints live under `.plumbcode/checkpoints/`.
 
@@ -318,7 +318,7 @@ All optional. PlumbCode has no `.env` file; it reads these from the process envi
 | `OLLAMA_HOST` | Ollama adapter | Ollama server URL for the availability probe (default `http://127.0.0.1:11434`) |
 | `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never logged) when reporting PlumbCenter credentials |
-| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `main`, unreleased), alternate pip source, venv location for the fallback install |
+| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.2.0`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
 
 ## Project structure
 
@@ -378,7 +378,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.10 to 3.13 on Ubuntu and Windows (and 3.12 on macOS), and runs both one-line installers on Ubuntu, macOS, and Windows (including Windows PowerShell 5.1).
+GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `plumbcode --version`, and `plumbcode demo --json` across Python 3.11 to 3.13 on Ubuntu and Windows (and 3.12 on macOS), and runs both one-line installers on Ubuntu, macOS, and Windows (including Windows PowerShell 5.1).
 
 ## Release, Contributing & Security
 

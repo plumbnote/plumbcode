@@ -310,8 +310,8 @@ class TestPR5ReviewerRegressions:
         cp2.status = "paused"
         store.save(cp2)
 
-        # An invalid answer is a usage error (2); "q" is a deliberate cancel (1).
-        for bad_input, code in (("9", 2), ("q", 1), ("abc", 2)):
+        # An invalid answer is a usage error (2); "q" is a deliberate cancel, not a failure (0).
+        for bad_input, code in (("9", 2), ("q", 0), ("abc", 2)):
             monkeypatch.setattr("builtins.input", lambda _p="", val=bad_input: val)
             rc = main(["--workspace", str(ws), "--no-color", "resume", "--interactive"])
             assert rc == code
