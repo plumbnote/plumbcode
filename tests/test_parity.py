@@ -235,6 +235,14 @@ def test_background_check_never_blocks_and_skips_fresh_cache(check_on):
     assert updater.start_background_check(fetch=lambda: pytest.fail("fresh cache refetched")) is None
 
 
+def test_corrupt_cache_never_breaks_startup(check_on):
+    updater.cache_path().parent.mkdir(parents=True)
+    updater.cache_path().write_text('{"checked_at": "garbage", "latest": 5}', encoding="utf-8")
+    assert updater.cached_notice() is None
+    updater.start_background_check(fetch=lambda: None).join(5)  # stale-looking cache: refreshed, no crash
+    assert updater.status_text().startswith("Automatic update check: on")
+
+
 def test_background_check_swallows_errors(check_on):
     def boom():
         raise updater.UpdateError("offline")

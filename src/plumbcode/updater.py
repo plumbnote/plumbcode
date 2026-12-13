@@ -145,8 +145,8 @@ def should_auto_check(command: str | None) -> bool:
 
 def start_background_check(fetch=fetch_latest) -> threading.Thread | None:
     """Refresh the cache in a daemon thread when it is older than a day. Never raises or blocks."""
-    cached = _read(cache_path())
-    if time.time() - float(cached.get("checked_at") or 0) < INTERVAL_SECONDS:
+    checked_at = _read(cache_path()).get("checked_at")
+    if isinstance(checked_at, (int, float)) and time.time() - checked_at < INTERVAL_SECONDS:
         return None
 
     def work() -> None:
