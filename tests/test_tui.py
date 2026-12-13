@@ -160,3 +160,53 @@ def test_guide_topics_theme_toggle_and_quit(tmp_path):
         assert app.return_code in (0, None)
 
     asyncio.run(scenario())
+
+
+@needs_textual
+def test_guide_has_a_close_button_and_stacks_topics_in_a_narrow_terminal(tmp_path):
+    engine = _demo_engine(tmp_path)
+
+    async def scenario(size, narrow):
+        app = _app(engine)
+        async with app.run_test(size=size) as pilot:
+            from plumbcode.tui import GuideScreen
+
+            assert isinstance(app.screen, GuideScreen)  # first run
+            assert app.screen.query_one("#guide").has_class("narrow") is narrow
+            topics = app.screen.query_one("#guide-topics")
+            assert topics.region.right <= app.screen.query_one("#guide").region.right  # no overflow
+            await pilot.click("#guide-close")  # mouse users are not stuck
+            await pilot.pause()
+            assert not isinstance(app.screen, GuideScreen)
+
+    asyncio.run(scenario((150, 45), False))
+    asyncio.run(scenario((80, 24), True))
+
+
+@needs_textual
+def test_try_the_demo_runs_the_simulated_handover_and_shows_the_timeline(tmp_path, monkeypatch):
+    from plumbcode import tui
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    demo_dir = tmp_path / "demo"
+    monkeypatch.setattr(tui.tempfile, "mkdtemp", lambda prefix="": str(demo_dir))
+
+    async def scenario():
+        app = tui.PlumbCodeApp(empty)
+        async with app.run_test(size=(150, 45)) as pilot:
+            assert "Try the demo" in [c.title for c in app.get_system_commands(app.screen)]  # palette
+            await pilot.press("escape")  # first-run guide
+            assert app.query_one("#try-demo").display
+            await pilot.click("#try-demo")
+            await _settle(pilot)
+
+            assert app.engine.workspace_dir == demo_dir and "DEMO" in app.sub_title
+            cp = app.engine.store.load()
+            assert cp.status == "completed" and cp.verified and cp.handover_history
+            assert app.query_one("#main").active == "tab-timeline"
+            assert "Handover" in _text(app, "#timeline")
+            assert not app.query_one("#try-demo").display
+        assert not list((empty / ".plumbcode" / "checkpoints").glob("*"))  # the user's workspace is untouched
+
+    asyncio.run(scenario())

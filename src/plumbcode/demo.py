@@ -191,6 +191,35 @@ def _print_transcript(summary: dict, checkpoint: Checkpoint, use_color: bool, ke
     print("Next: in your own Git repo, run `plumbcode doctor` to see which provider CLIs are ready.")
 
 
+def start_demo_session(demo_dir: Path, local_only: bool = False) -> tuple[SessionEngine, Checkpoint]:
+    """Create the demo repo with its simulated agents and start (not run) the session.
+
+    `plumbcode demo` and the TUI's "Try the demo" both run it. Raises ValueError if ``demo_dir``
+    is not empty, FileNotFoundError without Git.
+    """
+    _init_demo_repo(demo_dir)
+    config, adapters = _demo_config(local_only)
+    save_config(demo_dir, config)
+
+    router = ProviderRouter(demo_dir, config=config, adapters=adapters)
+    engine = SessionEngine(demo_dir, router=router)
+
+    checkpoint = engine.start_session(
+        goal="Fix CSV parser dropping the final row when input has no trailing newline",
+        plan_steps=[
+            "Reproduce failing regression for final row without newline",
+            "Fix EOF flush in src/csv_reader.py",
+            "Run full parser test suite",
+        ],
+        acceptance_criteria=[
+            "Keep the final CSV row when the file ends without a newline.",
+            "Preserve quoted-field behavior.",
+        ],
+        next_action="Add regression test and reproduce the EOF bug",
+    )
+    return engine, checkpoint
+
+
 def run_demo(
     demo_dir: Path | None = None,
     keep: bool = False,
@@ -207,29 +236,10 @@ def run_demo(
         demo_dir = Path(tempfile.mkdtemp(prefix="plumbcode-demo-"))
 
     try:
-        _init_demo_repo(demo_dir)
-        config, adapters = _demo_config(local_only)
-        save_config(demo_dir, config)
-
-        router = ProviderRouter(demo_dir, config=config, adapters=adapters)
-        engine = SessionEngine(demo_dir, router=router)
-
-        checkpoint = engine.start_session(
-            goal="Fix CSV parser dropping the final row when input has no trailing newline",
-            plan_steps=[
-                "Reproduce failing regression for final row without newline",
-                "Fix EOF flush in src/csv_reader.py",
-                "Run full parser test suite",
-            ],
-            acceptance_criteria=[
-                "Keep the final CSV row when the file ends without a newline.",
-                "Preserve quoted-field behavior.",
-            ],
-            next_action="Add regression test and reproduce the EOF bug",
-        )
+        engine, checkpoint = start_demo_session(demo_dir, local_only)
         initial_provider = checkpoint.active_provider
 
-        checkpoint, event_log = engine.run_with_handover(checkpoint, adapters)
+        checkpoint, event_log = engine.run_with_handover(checkpoint, engine.router.get_adapters())
 
         # Evidence comes from PlumbCode's own test runs, never from what an agent claimed.
         verify_runs = [o for o in checkpoint.command_outcomes if o.summary.startswith("[verify]")]
