@@ -44,7 +44,8 @@ install it and exits with code 3.
 | `h` | Hand over now, with a reason; optionally put the agent on cooldown | `plumbcode handover` |
 | `F5` | Refresh | |
 | `d` | Light or dark (starts from `COLORFGBG`, like the CLI) | |
-| `?` | The guides (opens by itself the first time, when there is no session) | `plumbcode guide` |
+| `?` | The guides (opens by itself the first time, when there is no session; Esc or **Close** shuts it) | `plumbcode guide` |
+| **Try the demo** | On the empty screen and in the command palette (`Ctrl+P`): the full handover with simulated agents in a temporary repo, then its timeline | `plumbcode demo --dir DIR --keep` |
 | `q` | Quit (not while an agent runs; `Ctrl+Q` quits anyway) | |
 
 Running an agent is a real, paid AI session that edits files in the workspace, exactly as with

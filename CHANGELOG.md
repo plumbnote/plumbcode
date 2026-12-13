@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `plumbcode tui`: **Try the demo** on the empty "No session yet" screen and in the command palette runs the simulated handover demo in a temporary repo inside the app and opens its timeline.
+
+### Fixed
+
+- `plumbcode tui`: the guide has a **Close (Esc)** button, and in a narrow terminal its topics sit above the steps instead of overflowing.
+
 ## [1.3.0] - 2026-12-13
 
 ### Upgrade notes

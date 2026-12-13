@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import tempfile
 from pathlib import Path
 
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -33,7 +34,7 @@ from textual.widgets import (
     TextArea,
 )
 
-from plumbcode import __version__, guide, ui
+from plumbcode import __version__, demo, guide, ui
 from plumbcode.checkpoint import WorkspaceBusyError
 from plumbcode.cli import _ensure_git_repo, run_session
 from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
@@ -66,7 +67,8 @@ THEMES = {name: _theme(name) for name in ui.TOKENS}
 CSS = """
 Screen { layout: vertical; }
 #body { height: 1fr; }
-#side { width: 52; background: $panel; border-right: solid $border; padding: 0 1; }
+#side { width: 40%; min-width: 30; max-width: 52; background: $panel; border-right: solid $border; padding: 0 1; }
+#try-demo { margin-top: 1; }
 .heading { text-style: bold; margin-top: 1; }
 .muted { color: $text-muted; }
 #agents { height: auto; max-height: 12; }
@@ -74,14 +76,19 @@ Screen { layout: vertical; }
 #log { background: $surface; }
 DataTable { background: $surface; }
 ModalScreen { align: center middle; }
-.dialog { width: 90; height: auto; max-height: 90%; background: $surface; border: round $border; padding: 1 2; }
+.dialog { width: 90; max-width: 100%; height: auto; max-height: 90%; background: $surface; border: round $border; padding: 1 2; }
 .dialog Input, .dialog TextArea, .dialog Checkbox { margin-bottom: 1; }
 .dialog TextArea { height: 6; }
 .buttons { height: auto; align-horizontal: right; }
 .buttons Button { margin-left: 2; }
-#guide { width: 110; height: 80%; }
-#guide-topics { width: 26; }
+#guide { width: 110; max-width: 100%; height: 90%; padding: 0 1; }
+#guide-main { height: 1fr; }
+#guide-topics { width: 28; height: 1fr; }
 #guide-body { padding: 0 1; }
+#guide .buttons { margin-top: 1; }
+/* Narrow terminals: topics above the steps instead of beside them. */
+#guide.narrow #guide-main { layout: vertical; }
+#guide.narrow #guide-topics { width: 100%; height: auto; max-height: 6; }
 """
 
 
@@ -196,16 +203,29 @@ class GuideScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog", id="guide"):
-            yield Label("PlumbCode guides  ·  Esc to close", classes="heading")
-            with Horizontal():
+            yield Label("PlumbCode guides", classes="heading")
+            with Horizontal(id="guide-main"):
                 yield OptionList(*(f"{title}" for title, _, _ in guide.TOPICS.values()), id="guide-topics")
                 with VerticalScroll():
                     yield Static(id="guide-body")
+            with Horizontal(classes="buttons"):
+                yield Button("Close (Esc)", id="guide-close", variant="primary")
 
     def on_mount(self) -> None:
         topics = self.query_one("#guide-topics", OptionList)
         topics.highlighted = list(guide.TOPICS).index(self._topic)
         topics.focus()
+        self._fit(self.size.width)
+
+    def on_resize(self, event) -> None:
+        self._fit(event.size.width)
+
+    def _fit(self, width: int) -> None:
+        self.query_one("#guide").set_class(width < 90, "narrow")
+
+    @on(Button.Pressed, "#guide-close")
+    def _close(self) -> None:
+        self.dismiss()
 
     @on(OptionList.OptionHighlighted)
     def _show(self, event: OptionList.OptionHighlighted) -> None:
@@ -244,6 +264,7 @@ class PlumbCodeApp(App):
         with Horizontal(id="body"):
             with VerticalScroll(id="side"):
                 yield Static(id="session")
+                yield Button("Try the demo", id="try-demo", variant="primary")
                 yield Label("Plan", classes="heading")
                 yield Static(id="plan")
                 yield Label("Agents (handover order)", classes="heading")
@@ -297,6 +318,7 @@ class PlumbCodeApp(App):
     def refresh_view(self) -> None:
         cp = self.load()
         self.query_one("#session", Static).update(self._session_text(cp))
+        self.query_one("#try-demo", Button).display = cp is None
         self.query_one("#plan", Static).update(self._plan_text(cp))
         snap = cp.workspace if cp else None
         if snap and (snap.diff_stat or snap.diff_excerpt):
@@ -325,7 +347,7 @@ class PlumbCodeApp(App):
                 ("No session yet\n", "bold"),
                 ("Press ", self.tokens["text_muted"]), ("n", f"bold {self.tokens['accent']}"),
                 (" to start one, ", self.tokens["text_muted"]), ("?", f"bold {self.tokens['accent']}"),
-                (" for the guides.", self.tokens["text_muted"]),
+                (" for the guides,\nor try a full handover with simulated agents:", self.tokens["text_muted"]),
             )
         muted = self.tokens["text_muted"]
         text = Text.assemble(("Session ", "bold"), cp.session_id, "  ", _badge(cp.display_status, self.tokens), "\n")
@@ -453,6 +475,18 @@ class PlumbCodeApp(App):
 
         self.push_screen(HandoverScreen(cp.active_provider), go)
 
+    def get_system_commands(self, screen):
+        yield from super().get_system_commands(screen)
+        yield SystemCommand("Try the demo", "A full handover with simulated agents in a temporary repo",
+                            self.action_demo)
+        yield SystemCommand("Guide", "Step-by-step guides for each workflow", self.action_guide)
+
+    @on(Button.Pressed, "#try-demo")
+    def action_demo(self) -> None:
+        """`plumbcode demo --dir <temp> --keep`, inside the app: SIMULATED agents, real repo and tests."""
+        if self._idle():
+            self._demo_worker()
+
     @on(DataTable.RowSelected, "#agents")
     def _agent_selected(self, event: DataTable.RowSelected) -> None:
         name = event.row_key.value
@@ -504,8 +538,8 @@ class PlumbCodeApp(App):
             answer,
         )
 
-    def _show_log(self) -> None:
-        self.query_one("#main", TabbedContent).active = "tab-log"
+    def _show_tab(self, tab: str = "tab-log") -> None:
+        self.query_one("#main", TabbedContent).active = tab
 
     def _log(self, line: str | Text) -> None:
         self.query_one("#log", RichLog).write(line)
@@ -518,7 +552,7 @@ class PlumbCodeApp(App):
     @work(thread=True, exclusive=True, group="run")
     def _run_worker(self, cp: Checkpoint, resume: bool, provider: str | None) -> None:
         self.running = True
-        self.call_from_thread(self._show_log)
+        self.call_from_thread(self._show_tab)
         emit = lambda ev: self.call_from_thread(self._log, ui.render_streaming_event(ev))  # noqa: E731
         try:
             final, _ = run_session(
@@ -535,6 +569,33 @@ class PlumbCodeApp(App):
             self.call_from_thread(self.notify, str(exc), severity="error")
         except (OSError, ValueError) as exc:
             self.call_from_thread(self.notify, f"Run failed: {exc}", severity="error", timeout=10)
+        finally:
+            self.running = False
+            self.call_from_thread(self.action_refresh)
+
+    def _use_workspace(self, engine: SessionEngine, session_id: str) -> None:
+        self.workspace, self.engine, self.session_id = engine.workspace_dir, engine, session_id
+        self.sub_title = f"DEMO (simulated agents)  ·  {self.workspace}  ·  v{__version__}"
+        self.action_refresh()
+
+    @work(thread=True, exclusive=True, group="run")
+    def _demo_worker(self) -> None:
+        self.running = True
+        self.call_from_thread(self._show_tab)
+        demo_dir = Path(tempfile.mkdtemp(prefix="plumbcode-demo-"))
+        try:
+            engine, cp = demo.start_demo_session(demo_dir)
+            self.call_from_thread(self._use_workspace, engine, cp.session_id)
+            self.call_from_thread(self._log, Text(
+                "Demo: the agents are SIMULATED (a scripted local CLI: no account, no network, no model).\n"
+                f"Real: the Git repo, subprocesses, limit detection, checkpoint and test runs. Kept at {demo_dir}",
+                style=self.tokens["text_muted"]))
+            final, _ = run_session(
+                engine, cp, on_event=lambda ev: self.call_from_thread(self._log, ui.render_streaming_event(ev)))
+            self.call_from_thread(self._log, Text.assemble("Finished: ", _badge(final.display_status, self.tokens)))
+            self.call_from_thread(self._show_tab, "tab-timeline")
+        except (OSError, ValueError) as exc:  # Git missing (FileNotFoundError), or a busy/corrupt workspace
+            self.call_from_thread(self.notify, f"Demo failed: {exc}", severity="error", timeout=10)
         finally:
             self.running = False
             self.call_from_thread(self.action_refresh)
