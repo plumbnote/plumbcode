@@ -4,6 +4,7 @@
 # Env overrides:
 #   PLUMBCODE_REF     git ref to install (default: the v1.2.0 release tag; "main" for unreleased code)
 #   PLUMBCODE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBCODE_REF)
+#   PLUMBCODE_NO_SHORTCUT=1  skip the Start Menu shortcut to the full-screen app
 #   PLUMBCODE_HOME    venv location when neither pipx nor uv is available (default: %LOCALAPPDATA%\plumbcode)
 
 # Script block so `irm | iex` never leaks variables or calls `exit` in the user's shell.
@@ -12,7 +13,7 @@
 
     $ref = if ($env:PLUMBCODE_REF) { $env:PLUMBCODE_REF } else { 'v1.2.0' }
     if ($ref -eq 'main') { Write-Host 'plumbcode-install: note: installing the unreleased main branch (beta); unset PLUMBCODE_REF to install the latest release' }
-    $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "git+https://github.com/plumbnote/plumbcode.git@$ref" }
+    $src = if ($env:PLUMBCODE_SOURCE) { $env:PLUMBCODE_SOURCE } else { "plumbcode[tui] @ git+https://github.com/plumbnote/plumbcode.git@$ref" }
 
     function Write-Step($msg) { Write-Host "plumbcode-install: $msg" }
 
@@ -22,6 +23,15 @@
     function Invoke-Checked {
         & $args[0] @($args | Select-Object -Skip 1)
         if ($LASTEXITCODE -ne 0) { throw "command failed ($LASTEXITCODE): $($args -join ' ')" }
+    }
+
+    # Where pipx/uv put scripts; both default to ~\.local\bin.
+    function Get-ToolBin {
+        try {
+            $out = & $args[0] @($args | Select-Object -Skip 1) 2>$null | Select-Object -Last 1
+            if ($LASTEXITCODE -eq 0 -and $out -and $out.Trim()) { return $out.Trim() }
+        } catch { }
+        return (Join-Path $env:USERPROFILE '.local\bin')
     }
 
     # Find Python 3.11+; skip the Microsoft Store "python" stub, which fails the version check.
@@ -44,9 +54,11 @@
     if (Test-Cmd 'pipx') {
         Write-Step "installing with pipx from $src"
         Invoke-Checked pipx install --force --python $pyExe $src
+        $bin = Get-ToolBin pipx environment --value PIPX_BIN_DIR
     } elseif (Test-Cmd 'uv') {
         Write-Step "installing with uv from $src"
         Invoke-Checked uv tool install --force --python $pyExe $src
+        $bin = Get-ToolBin uv tool dir --bin
     } else {
         $root = if ($env:PLUMBCODE_HOME) { $env:PLUMBCODE_HOME } else { Join-Path $env:LOCALAPPDATA 'plumbcode' }
         $venv = Join-Path $root 'venv'
@@ -57,12 +69,27 @@
         Invoke-Checked $vpy -m pip install --quiet --upgrade $src
 
         $scripts = Join-Path $venv 'Scripts'
+        $bin = $scripts
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         if (-not (($userPath -split ';') -contains $scripts)) {
             [Environment]::SetEnvironmentVariable('Path', (@($userPath, $scripts) | Where-Object { $_ }) -join ';', 'User')
             Write-Step "added $scripts to your user PATH"
         }
         if (-not (($env:Path -split ';') -contains $scripts)) { $env:Path = "$env:Path;$scripts" }
+    }
+
+    # Per-user Start Menu entry (no admin): it opens a console running the full-screen app.
+    # Releases before the TUI have no plumbcode-tui.exe and get no shortcut.
+    $tuiExe = Join-Path $bin 'plumbcode-tui.exe'
+    if ($env:PLUMBCODE_NO_SHORTCUT -ne '1' -and (Test-Path $tuiExe)) {
+        $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+        New-Item -ItemType Directory -Force -Path $programs | Out-Null
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'PlumbCode.lnk'))
+        $lnk.TargetPath = $tuiExe
+        $lnk.WorkingDirectory = $env:USERPROFILE
+        $lnk.Description = 'PlumbCode - full-screen terminal app'
+        $lnk.Save()
+        Write-Step 'added PlumbCode to the Start Menu (opens the full-screen terminal app)'
     }
 
     if (Test-Cmd 'plumbcode') {
