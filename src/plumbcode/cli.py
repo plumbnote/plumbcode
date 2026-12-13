@@ -529,14 +529,14 @@ def _cmd_resume(args: argparse.Namespace) -> int:
                 ok, session_id = _pick_session_interactive(engine.store, use_color=use_color)
                 if not ok:
                     # "" = the user cancelled with q; None = an invalid answer (already reported).
-                    return EXIT_NEGATIVE if session_id == "" else EXIT_USAGE
+                    return EXIT_OK if session_id == "" else EXIT_USAGE
             if not provider_override:
                 statuses = router.list_statuses()
                 print(render_providers_table(statuses, local_only=router.config.local_only, use_color=use_color))
                 entered = input("Provider override (Enter to keep/auto-select, q to cancel): ").strip()
                 if entered.lower() in ("q", "quit", "exit"):
                     print("Interactive resume cancelled.")
-                    return EXIT_NEGATIVE
+                    return EXIT_OK
                 if entered:
                     provider_override = entered
         except EOFError:
@@ -658,6 +658,8 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         )
     except ValueError as exc:
         return _fail(exc)
+    except FileNotFoundError as exc:  # git missing: an environment problem, not a usage error
+        return _fail(exc, EXIT_RUNTIME)
     return EXIT_OK if summary["ok"] else EXIT_NEGATIVE
 
 

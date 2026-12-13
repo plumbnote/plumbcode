@@ -93,7 +93,7 @@ def _init_demo_repo(demo_dir: Path) -> None:
         raise ValueError(f"demo directory is not empty: {demo_dir} (pass a new or empty --dir)")
     git = resolve_executable("git", demo_dir)
     if git is None:
-        raise ValueError("git was not found on PATH")
+        raise FileNotFoundError("git was not found on PATH; install Git (https://git-scm.com/downloads) and run `plumbcode demo` again")
     subprocess.run([git, "init"], cwd=demo_dir, capture_output=True, check=True)
     subprocess.run(
         [git, "checkout", "-b", "fix/csv-eof"],

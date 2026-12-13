@@ -1,0 +1,80 @@
+name: Publish to PyPI
+
+# Builds the sdist and wheel for a version tag and uploads them to PyPI with trusted
+# publishing (OIDC), so no API token is stored in the repository.
+#
+# Runs only after the "Release" workflow (release.yml: tests, build, GitHub release) has
+# succeeded for a v*.*.* tag, and runs the tests and demo again on the exact tagged commit
+# before building. A tag whose tests fail is never published.
+#
+# One-time setup on pypi.org (founder-side, still pending): add a trusted publisher for owner
+# `plumbnote`, repository `plumbcode`, workflow `publish.yml`, environment `pypi`. Until then
+# the upload step fails; nothing else is affected.
+#
+# Actions are pinned to commit SHAs (the comment names the version); dependabot updates them.
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build distributions
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Check the tag names a version and points at this commit
+        run: |
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a version tag: $TAG"; exit 1 ;; esac
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git rev-list -n 1 "$TAG")" = "$SHA" ] || { echo "tag $TAG does not point at $SHA"; exit 1; }
+          version="$(PYTHONPATH=src python -c 'import plumbcode; print(plumbcode.__version__)')"
+          [ "v$version" = "$TAG" ] || { echo "Tag $TAG does not match plumbcode.__version__ v$version"; exit 1; }
+      - name: Tests
+        run: |
+          git config --global user.name "PlumbCode Publish CI"
+          git config --global user.email "publish-ci@example.invalid"
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+      - name: End-to-end demo
+        run: plumbcode demo --json
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Upload to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/plumbcode/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

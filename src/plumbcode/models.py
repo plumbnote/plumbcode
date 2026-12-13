@@ -8,6 +8,21 @@ from typing import Any
 # Statuses a person (or an agent) may record with `plumbcode checkpoint --record-cmd`.
 RECORD_STATUSES = ("passed", "failed", "interrupted", "unknown")
 
+# Vendor API-key variables, by the vendor (route) that needs them. A provider CLI gets its own
+# vendor's keys plus those of its configured `route` (e.g. Codex through OpenRouter); never the rest.
+ROUTE_ENV: dict[str, tuple[str, ...]] = {
+    "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    "openai": ("OPENAI_API_KEY",),
+    "moonshot": ("MOONSHOT_API_KEY", "KIMI_API_KEY"),
+    "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "groq": ("GROQ_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "mistral": ("MISTRAL_API_KEY",),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    "xai": ("XAI_API_KEY",),
+    "zai": ("ZAI_API_KEY",),
+}
+
 # Coding CLIs routinely run for 10-60 minutes; 0 means no limit.
 DEFAULT_TIMEOUT_SECONDS = 7200
 
@@ -196,6 +211,13 @@ def _model(data: dict, where: str) -> str | None:
     return model
 
 
+def _route(data: dict, where: str) -> str | None:
+    route = _field(data, "route", str, None, where)
+    if route is not None and route not in ROUTE_ENV:
+        raise ValueError(f"{where}: 'route' must be one of {', '.join(ROUTE_ENV)}, got {route[:80]!r}")
+    return route
+
+
 @dataclass
 class ProviderConfig(_Serializable):
     name: str
@@ -207,6 +229,8 @@ class ProviderConfig(_Serializable):
     capabilities: list[str] = field(default_factory=lambda: ["code", "edit", "test"])
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     extra_args: list[str] = field(default_factory=list)
+    # The vendor this CLI is configured to call through (e.g. "openrouter"); its API key is kept.
+    route: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict, where: str = "provider") -> ProviderConfig:
@@ -222,6 +246,7 @@ class ProviderConfig(_Serializable):
             capabilities=_field(data, "capabilities", list, ["code", "edit", "test"], where),
             timeout_seconds=_field(data, "timeout_seconds", int, DEFAULT_TIMEOUT_SECONDS, where),
             extra_args=_field(data, "extra_args", list, [], where),
+            route=_route(data, where),
         )
 
 

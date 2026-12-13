@@ -15,7 +15,7 @@ Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
   plumbcode demo --json
   plumbcode demo --local-only --json
   ```
-- [ ] Verify GitHub Actions CI (`ci.yml`) is 100% green on `main`: tests on Ubuntu and Windows (Python 3.10, 3.11, 3.12) and the one-line installer job on Ubuntu, macOS, and Windows.
+- [ ] Verify GitHub Actions CI (`ci.yml`) is 100% green on `main`: tests on Ubuntu and Windows (Python 3.11, 3.12, 3.13) and the one-line installer job on Ubuntu, macOS, and Windows.
 
 ## 2. Packaging & Install Smoke Test
 - [ ] Perform a non-editable install smoke test in a clean environment:
@@ -40,4 +40,5 @@ Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
   git tag -a vX.Y.Z -m "PlumbCode vX.Y.Z"
   git push origin vX.Y.Z
   ```
-- [ ] Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` first: the release workflow uses that section as the release notes and fails if it is missing. It also attaches `SHA256SUMS`.
+- [ ] Make the `CHANGELOG.md` heading `## [X.Y.Z] - YYYY-MM-DD` first (replace `Unreleased` with the date): the release workflow uses that section as the release notes and fails if it is missing. It also attaches `SHA256SUMS`.
+- [ ] When the Release workflow succeeds, `publish.yml` uploads the tag to PyPI with trusted publishing. One-time setup on pypi.org: a trusted publisher for owner `plumbnote`, repository `plumbcode`, workflow `publish.yml`, environment `pypi`.
