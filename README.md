@@ -206,20 +206,26 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 
-Global flags: `--workspace PATH` and `--no-color` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
+Global flags: `--workspace PATH`, `--no-color` and `--debug` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
-Exit codes, the same in every Plumb app (errors go to stderr):
+## Exit codes
+
+The same table in every Plumb app. Errors go to stderr as one line, never a traceback; add `--debug` (or set `PLUMB_DEBUG=1`) to see one.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. |
-| 1 | The check ran and found something (a broken handoff, a rejected or unconfirmed repair, a failed gate). |
-| 2 | Could not do it: wrong command line, or bad, missing, empty or corrupt input, an unknown app, or the operation or fetch failed. |
-| 3 | PlumbGate only: the call is held for approval. |
-| 4 | PlumbGate only: the call is denied. |
-| 130 | Interrupted (Ctrl+C). |
+| 0 | Success; nothing wrong found |
+| 1 | Ran fine, and the result is negative: a problem/finding/alert/regression was found, a check failed, or a gated call was denied or held |
+| 2 | Usage, configuration or input error (bad flags, bad config file, unreadable/invalid/empty input). argparse already exits 2. |
+| 3 | Runtime/environment error the user did not cause directly (network, I/O, missing dependency or tool, unexpected internal error) |
+| 130 | Interrupted (Ctrl-C) |
 
-In PlumbCode, `1` means the session did not complete (including `unverified`), and `2` also covers a missing session, a workspace that another PlumbCode run is using, and a corrupt state file (the message names the file).
+In PlumbCode:
+
+- `1`: the session did not complete. That includes `unverified` (exit 0 with no `verify_command`), a failed `verify_command`, a provider error or timeout, a session paused for review or by cooldowns, `handover` or `start` ending with the session paused, `doctor` finding a problem, a failed `demo`, and `q` at the `resume --interactive` prompt.
+- `2`: bad flags or values, a config already present (`init` without `--force`), a missing session or checkpoint, a corrupt state file (the message names it), a `.plumbcode` link that points outside the checkout, no answer on a closed stdin, and a repo config whose commands you have not trusted.
+- `3`: no provider CLI could be started (none installed or found on `PATH`), a network failure reported by the provider CLI, another PlumbCode run holding the workspace, an I/O error, or an internal error.
+- `130`: Ctrl-C, including Ctrl-C while a provider CLI runs (PlumbCode kills it, saves the checkpoint, then exits 130).
 
 ## Multi-provider configuration
 

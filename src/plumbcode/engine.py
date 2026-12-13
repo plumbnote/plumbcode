@@ -14,6 +14,8 @@ from plumbcode.runner import SubprocessOutcome, run_subprocess
 
 
 VERIFY_TIMEOUT_SECONDS = 600
+# Pause reason when no provider CLI could be started at all (the CLI maps it to exit 3).
+ALL_UNAVAILABLE = "All eligible providers are unavailable"
 # Checkpoint fields only the engine sets; never taken from a file a provider may have edited.
 _ENGINE_OWNED_FIELDS = ("status", "verified", "pause_reason", "active_provider", "base_commit", "handover_history")
 
@@ -438,7 +440,7 @@ class SessionEngine:
                     )
                     if next_provider is None:
                         checkpoint.status = "paused"
-                        checkpoint.pause_reason = "All eligible providers are unavailable"
+                        checkpoint.pause_reason = ALL_UNAVAILABLE
                         checkpoint.active_provider = None
                         self.store.save(checkpoint)
                         self._run_configured_hooks(
