@@ -1,0 +1,12 @@
+{
+  "name": "plumbnote",
+  "owner": { "name": "Nikolas Stepan / Plumbnote" },
+  "plugins": [
+    {
+      "name": "plumbcode",
+      "source": "./plugins/plumbcode",
+      "description": "Hand coding sessions between AI CLIs: read-only PlumbCode MCP tools and a skill.",
+      "category": "development"
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plumbnote.github.io/plumbcode/schema/config.schema.json",
+  "title": "PlumbCode project config (.plumbcode/config.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "provider_order"
+  ],
+  "properties": {
+    "provider_order": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Providers in the order PlumbCode tries them."
+    },
+    "local_only": {
+      "type": "boolean",
+      "default": false,
+      "description": "Only ever route to local providers (Ollama)."
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Provider key, the same as its key under providers."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 900,
+            "description": "How long the provider rests after a usage limit."
+          },
+          "command": {
+            "type": "string",
+            "description": "Executable to run (default: the CLI's usual name). A non-default value must be trusted with `plumbcode trust`."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model passed to the CLI, e.g. qwen2.5-coder:14b for Ollama."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "code",
+              "edit",
+              "test"
+            ]
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 7200,
+            "description": "Stop a run after this many seconds; 0 means no limit."
+          },
+          "extra_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra CLI arguments; must be trusted."
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "anthropic",
+              "openai",
+              "moonshot",
+              "gemini",
+              "groq",
+              "openrouter",
+              "mistral",
+              "deepseek",
+              "xai",
+              "zai",
+              null
+            ],
+            "description": "Vendor the CLI calls through; that vendor's API key is kept in the CLI's environment."
+          }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pre_handover": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Commands run pre a handover (no shell); must be trusted."
+        },
+        "post_handover": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Commands run post a handover (no shell); must be trusted."
+        }
+      }
+    },
+    "verify_command": {
+      "type": "string",
+      "default": "",
+      "description": "Test command PlumbCode runs itself at a limit and after completion; must be trusted."
+    },
+    "allow_auto_approve": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow automatic routing to CLIs whose headless mode approves every action (kimi --print)."
+    }
+  }
+}

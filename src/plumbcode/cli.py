@@ -10,14 +10,13 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from plumbcode import __version__, mcp
+from plumbcode import __version__, guide, mcp, reports, updater
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
 from plumbcode.checkpoint import WorkspaceBusyError, workspace_lock
 from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
 from plumbcode.git_utils import is_git_repo
-from plumbcode.ledger import LedgerStore
 from plumbcode.models import RECORD_STATUSES, CommandOutcome, ProjectConfig
 from plumbcode.providers import ProviderRouter, load_config, save_config, setup_help
 from plumbcode.runner import resolve_executable
@@ -680,33 +679,19 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 def _cmd_report(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
-    ledger = LedgerStore(workspace)
-    fmt = args.format
-    if fmt == "json":
-        content = ledger.export_json(session_id=args.session)
-    elif fmt == "markdown":
-        content = ledger.export_markdown(session_id=args.session)
-    else:
-        summary = ledger.summarize(session_id=args.session)
-        lines = [
-            f"PlumbCode usage & handover report ({summary['total_sessions']} session(s), {summary['total_events']} event(s))",
-            f"  Handovers:       {summary['handovers']}",
-            f"  Total cooldown:  {summary['total_cooldown_seconds']}s",
-            f"  Hook runs:       {summary['hook_runs']}",
-        ]
-        if summary["provider_runs"]:
-            runs_str = ", ".join(f"{k}={v}" for k, v in sorted(summary["provider_runs"].items()))
-            lines.append(f"  Provider runs:   {runs_str}")
-        if summary["quota_limits"]:
-            ql_str = ", ".join(f"{k}={v}" for k, v in sorted(summary["quota_limits"].items()))
-            lines.append(f"  Quota limits:    {ql_str}")
-        content = "\n".join(lines)
-
+    data = reports.build(workspace, session_id=args.session)
+    if args.out:
+        if args.output or args.format != "text":
+            return _fail("--out writes every format into a folder; drop --format/--output.")
+        for path in reports.write_all(data, Path(args.out)):
+            print(f"Wrote {path}")
+        return 0
+    content = reports.render(data, args.format)
     if args.output:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(content, encoding="utf-8")
-        print(f"Wrote {fmt} report to {out_path}")
+        print(f"Wrote {args.format} report to {out_path}")
     else:
         print(content)
     return 0
@@ -722,6 +707,29 @@ def _cmd_skill(args: argparse.Namespace) -> int:
     if args.skill_command == "install":
         return mcp.skill_install()
     print(mcp.SKILL_FILE)
+    return 0
+
+
+def _cmd_guide(args: argparse.Namespace) -> int:
+    return guide.run(args.topic, print_all=args.print_all)
+
+
+def _cmd_update_check(args: argparse.Namespace) -> int:
+    if args.off or args.on:
+        path = updater.set_enabled(bool(args.on))
+        print(f"Automatic update check turned {'on' if args.on else 'off'} ({path}).")
+        return 0
+    if args.status:
+        print(updater.status_text())
+        return 0
+    try:
+        record = updater.check_now()
+    except updater.UpdateError as exc:
+        return _fail(f"update check failed: {exc}", EXIT_RUNTIME)
+    if record["latest"] is None:
+        print(f"No PlumbCode release found on GitHub; you have {__version__}.")
+    else:
+        print(updater.notice(record["latest"]) or f"PlumbCode {__version__} is up to date (latest release {record['latest']}).")
     return 0
 
 
@@ -935,11 +943,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_report = add(
         "report",
-        help="Export local session usage and handover ledger (text, JSON, or Markdown)",
+        help="Export the session ledger and each session's result (text, JSON, Markdown, HTML or JUnit XML)",
     )
     p_report.add_argument("--session", metavar="ID", help="Filter report to one session ID")
-    p_report.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    p_report.add_argument("--format", choices=reports.FORMATS, default="text")
     p_report.add_argument("--output", metavar="PATH", help="Write report to a file instead of stdout")
+    p_report.add_argument(
+        "--out", metavar="DIR", help="Write report.html, report.json, junit.xml and report.md into DIR"
+    )
     p_report.set_defaults(func=_cmd_report)
 
     p_mcp = add(
@@ -962,6 +973,23 @@ def build_parser() -> argparse.ArgumentParser:
     skill_sub.add_parser("path", help="Print where the packaged SKILL.md is (zip it to upload to Claude)")
     p_skill.set_defaults(func=_cmd_skill)
 
+    p_guide = add("guide", help="Step-by-step guides for the main workflows (no topic: list them)")
+    p_guide.add_argument("topic", nargs="?", choices=list(guide.TOPICS), metavar="TOPIC",
+                         help="One of: " + ", ".join(guide.TOPICS))
+    p_guide.add_argument("--print", dest="print_all", action="store_true",
+                         help="Print every step at once instead of one step per Enter")
+    p_guide.set_defaults(func=_cmd_guide)
+
+    p_update = add(
+        "update-check",
+        help="Check GitHub for a newer PlumbCode release now, or turn the daily check on or off",
+    )
+    toggle = p_update.add_mutually_exclusive_group()
+    toggle.add_argument("--off", action="store_true", help="Turn the automatic daily check off")
+    toggle.add_argument("--on", action="store_true", help="Turn the automatic daily check back on")
+    toggle.add_argument("--status", action="store_true", help="Show whether the check is on and when it last ran")
+    p_update.set_defaults(func=_cmd_update_check)
+
     return parser
 
 
@@ -981,8 +1009,15 @@ def main(argv: list[str] | None = None) -> int:
     _tolerate_unencodable_output()
     parser = build_parser()
     args = parser.parse_args(argv)
+    if updater.should_auto_check(args.command):
+        updater.start_background_check()  # daemon thread: never delays or blocks the command
     try:
-        return int(args.func(args))
+        code = int(args.func(args))
+        if updater.should_auto_check(args.command):
+            message = updater.cached_notice()
+            if message:
+                print(message, file=sys.stderr)
+        return code
     except KeyboardInterrupt:
         print("\nInterrupted. Checkpoints are written atomically; continue with `plumbcode resume`.", file=sys.stderr)
         return EXIT_INTERRUPTED

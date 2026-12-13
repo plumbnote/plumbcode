@@ -1,0 +1,3 @@
+{
+  "mcpServers": { "plumbcode": { "type": "stdio", "command": "plumbcode", "args": ["mcp"] } }
+}

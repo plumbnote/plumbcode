@@ -129,7 +129,12 @@ class LedgerStore:
 
     def export_markdown(self, session_id: str | None = None) -> str:
         """Render the ledger summary as a clean Markdown report."""
-        summary = self.summarize(session_id=session_id)
+        return self.render_markdown(self.summarize(session_id=session_id))
+
+    @staticmethod
+    def render_markdown(summary: dict[str, Any]) -> str:
+        """Markdown for a `summarize()` result (also the first part of `report --format markdown`)."""
+        session_id = summary["session_filter"]
         lines: list[str] = ["# PlumbCode Session & Handover Report", ""]
         if session_id:
             lines.append(f"**Session:** `{session_id}`")

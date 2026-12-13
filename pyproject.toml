@@ -57,7 +57,7 @@ version = { attr = "plumbcode.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-plumbcode = ["skill/SKILL.md"]
+plumbcode = ["skill/SKILL.md", "schema/config.schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

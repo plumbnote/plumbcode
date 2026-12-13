@@ -1,4 +1,5 @@
-"""`plumbcode mcp`: a local stdio MCP server with read-only tools, plus `mcp setup` and `skill`.
+"""`plumbcode mcp`: a local stdio MCP server with read-only tools, resources and prompts, plus
+`mcp setup` and `skill`.
 
 Newline-delimited JSON-RPC 2.0, standard library only. No tool starts a provider CLI, runs a
 session or writes to the workspace.
@@ -25,13 +26,24 @@ from plumbcode.ui import clean_multiline
 SERVER = "plumbcode"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")  # the first is the default
 SKILL_FILE = Path(__file__).resolve().parent / "skill" / "SKILL.md"
+SCHEMA_FILE = Path(__file__).resolve().parent / "schema" / "config.schema.json"
+
+INSTRUCTIONS = (
+    "PlumbCode keeps a coding session alive when an AI coding CLI hits its usage limit: it checkpoints the goal, "
+    "plan, Git diff and test evidence in .plumbcode/ and hands the session to the next provider CLI. "
+    "Every tool here is read-only and takes the project folder as `workspace`. Start with `doctor` to see which "
+    "provider CLIs are ready; use `session_status` and `handover_brief` for a session. Read plumbcode://guide/* "
+    "and plumbcode://docs/cli (or call get_reference) before suggesting commands. Never run `plumbcode run`, "
+    "`resume --run`, `handover`, `trust` or a provider CLI unless the user asks for that exact run: each starts a "
+    "paid AI session that edits files, or approves commands from the repository."
+)
 
 _WORKSPACE = {"type": "string", "description": "Absolute path of the project folder (the Git workspace)."}
 _SESSION = {"type": "string", "description": "Session ID (default: the latest session in the workspace)."}
 
 
-def _schema(**properties: dict) -> dict:
-    return {"type": "object", "properties": properties, "required": ["workspace"], "additionalProperties": False}
+def _schema(required: tuple[str, ...] = ("workspace",), **properties: dict) -> dict:
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
 
 
 TOOLS = [
@@ -54,6 +66,13 @@ TOOLS = [
         "description": "Show the handover brief the next provider CLI would receive for a session: goal, plan, "
         "decisions, test evidence and the current Git diff (secret files excluded). Read-only.",
         "inputSchema": _schema(workspace=_WORKSPACE, session=_SESSION),
+    },
+    {
+        "name": "get_reference",
+        "description": "Read PlumbCode's reference (the same text as the MCP resources), for clients that only "
+        "support tools: guides for each workflow, the full CLI help with exit codes, the config JSON Schema and "
+        "example configs. Call it without `topic` to list the topics.",
+        "inputSchema": _schema((), topic={"type": "string", "description": "A topic from the list, e.g. guide/setup."}),
     },
 ]
 
@@ -108,7 +127,109 @@ def _handover_brief(arguments: dict) -> str:
     return clean_multiline(store.render_handover_brief(checkpoint))
 
 
-_HANDLERS = {"doctor": _doctor, "session_status": _session_status, "handover_brief": _handover_brief}
+# --- resources and prompts -------------------------------------------------------------------------
+
+def _cli_help() -> str:
+    from plumbcode.cli import build_parser  # cli imports this module
+
+    parser = build_parser()
+    parts = [parser.format_help()]
+    for action in parser._subparsers._group_actions:  # argparse has no public way to list subcommands
+        for name, sub in action.choices.items():
+            parts.append(f"\n## plumbcode {name}\n\n{sub.format_help()}")
+    return "".join(parts)
+
+
+def _example_config(local_only: bool) -> str:
+    from plumbcode.models import ProjectConfig
+
+    config = ProjectConfig.default()  # exactly what `plumbcode init` writes
+    if local_only:
+        config.local_only, config.provider_order = True, ["ollama"]  # `plumbcode init --local-only`
+    return json.dumps(config.to_dict(), indent=2)
+
+
+def _resources() -> dict[str, tuple[str, str, str, Any]]:
+    """uri -> (name, description, mimeType, text factory)."""
+    from plumbcode import guide
+
+    items: dict[str, tuple[str, str, str, Any]] = {
+        "plumbcode://docs/skill": ("PlumbCode overview", "What PlumbCode does, its tools, CLI equivalents and rules.",
+                                   "text/markdown", lambda: SKILL_FILE.read_text(encoding="utf-8")),
+        "plumbcode://docs/cli": ("CLI reference", "`--help` of every plumbcode command, with exit codes.",
+                                 "text/plain", _cli_help),
+        "plumbcode://schema/config": ("Config JSON Schema", "JSON Schema for .plumbcode/config.json.",
+                                      "application/schema+json", lambda: SCHEMA_FILE.read_text(encoding="utf-8")),
+        "plumbcode://examples/config-default": ("Example config: default order",
+                                                "The config `plumbcode init` writes (cloud CLIs first, Ollama last).",
+                                                "application/json", lambda: _example_config(False)),
+        "plumbcode://examples/config-local-only": ("Example config: local only",
+                                                   "The config `plumbcode init --local-only` writes.",
+                                                   "application/json", lambda: _example_config(True)),
+    }
+    for topic, (title, summary, _) in guide.TOPICS.items():
+        items[f"plumbcode://guide/{topic}"] = (f"Guide: {title}", summary, "text/markdown",
+                                               lambda topic=topic: guide.render(topic))
+    return items
+
+
+def read_resource(uri: str) -> str | None:
+    entry = _resources().get(uri)
+    return entry[3]() if entry else None
+
+
+def _get_reference(arguments: dict) -> str:
+    topic = arguments.get("topic")
+    if topic is None:
+        lines = ["Topics (pass one as `topic`):"]
+        lines += [f"- {uri.removeprefix('plumbcode://')}: {d}" for uri, (_, d, _, _) in _resources().items()]
+        return "\n".join(lines)
+    text = read_resource(topic if topic.startswith("plumbcode://") else f"plumbcode://{topic}")
+    if text is None:
+        raise ToolError(f"unknown topic {topic!r}; call get_reference without `topic` to list them")
+    return text
+
+
+_WS_ARG = {"name": "workspace", "description": "Absolute path of the project folder.", "required": True}
+_SESSION_ARG = {"name": "session", "description": "Session ID (default: the latest).", "required": False}
+PROMPTS = {
+    "check_setup": (
+        "Check whether this project is ready for PlumbCode and explain what to fix.", [_WS_ARG],
+        "Call the PlumbCode `doctor` tool with workspace {workspace}. Then tell me, in plain words: which "
+        "provider CLIs are ready, which are missing or cooling down, whether the config is trusted, and the exact "
+        "commands to fix each problem (from plumbcode://guide/setup). Do not run any command yourself.",
+    ),
+    "review_handover": (
+        "Review what the next provider would receive for a PlumbCode session.", [_WS_ARG, _SESSION_ARG],
+        "Call `session_status` and then `handover_brief` for workspace {workspace}{session}. Summarise the goal, "
+        "what is done, what failed (with the test evidence), and what is missing from the brief that the next "
+        "provider would need. Suggest a `plumbcode checkpoint --decision` or `--next-action` to add it.",
+    ),
+    "continue_session": (
+        "Continue a paused PlumbCode session yourself, from its handover brief.", [_WS_ARG, _SESSION_ARG],
+        "Call `handover_brief` for workspace {workspace}{session} and continue the work it describes in that "
+        "folder: follow the plan from the first unfinished step, keep the decisions, and run the tests the brief "
+        "names. Do not start a provider CLI or run `plumbcode run`.",
+    ),
+}
+
+
+def get_prompt(name: str, arguments: Any) -> dict:
+    description, args, template = PROMPTS[name]
+    if not isinstance(arguments, dict) or not all(isinstance(v, str) for v in arguments.values()):
+        raise ToolError("arguments must be an object of strings")
+    missing = [a["name"] for a in args if a["required"] and not arguments.get(a["name"])]
+    if missing:
+        raise ToolError(f"missing required argument {missing[0]!r}")
+    session = arguments.get("session")
+    text = template.format(workspace=arguments["workspace"], session=f" and session {session}" if session else "")
+    return {"description": description, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+
+
+_HANDLERS = {
+    "doctor": _doctor, "session_status": _session_status, "handover_brief": _handover_brief,
+    "get_reference": _get_reference,
+}
 
 
 def call_tool(name: str, arguments: Any) -> dict:
@@ -141,8 +262,9 @@ def handle(message: Any) -> dict | None:
         wanted = params.get("protocolVersion")
         return _ok(ident, {
             "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER, "version": __version__},
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+            "serverInfo": {"name": SERVER, "title": "PlumbCode", "version": __version__},
+            "instructions": INSTRUCTIONS,
         })
     if method == "ping":
         return _ok(ident, {})
@@ -153,6 +275,31 @@ def handle(message: Any) -> dict | None:
         if name not in _HANDLERS:
             return _error(ident, -32602, f"Unknown tool: {name!r} (tools: {', '.join(_HANDLERS)})")
         return _ok(ident, call_tool(name, params.get("arguments", {})))
+    if method == "resources/list":
+        return _ok(ident, {"resources": [
+            {"uri": uri, "name": name, "description": desc, "mimeType": mime}
+            for uri, (name, desc, mime, _) in _resources().items()
+        ]})
+    if method == "resources/templates/list":
+        return _ok(ident, {"resourceTemplates": []})
+    if method == "resources/read":
+        uri = params.get("uri")
+        entry = _resources().get(uri) if isinstance(uri, str) else None
+        if entry is None:
+            return _error(ident, -32002, f"Resource not found: {uri!r} (see resources/list)")
+        return _ok(ident, {"contents": [{"uri": uri, "mimeType": entry[2], "text": entry[3]()}]})
+    if method == "prompts/list":
+        return _ok(ident, {"prompts": [
+            {"name": name, "description": desc, "arguments": args} for name, (desc, args, _) in PROMPTS.items()
+        ]})
+    if method == "prompts/get":
+        name = params.get("name")
+        if name not in PROMPTS:
+            return _error(ident, -32602, f"Unknown prompt: {name!r} (prompts: {', '.join(PROMPTS)})")
+        try:
+            return _ok(ident, get_prompt(name, params.get("arguments") or {}))
+        except ToolError as exc:
+            return _error(ident, -32602, str(exc))
     return _error(ident, -32601, f"Method not found: {method}")
 
 
@@ -233,7 +380,7 @@ def setup(client: str | None, print_only: bool) -> int:
     if client is None:
         if print_only:
             return _fail("--print needs --client NAME")
-        print("Connect PlumbCode's MCP server (read-only tools: doctor, session_status, handover_brief):")
+        print("Connect PlumbCode's MCP server (read-only tools: doctor, session_status, handover_brief, get_reference):")
         for name in CLIENTS:
             path, command = config_file(name), _command(name)
             what = (f"adds `{SERVER}` to {path}" if path else f"prints: {command}" if command

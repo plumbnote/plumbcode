@@ -20,6 +20,15 @@ All take `workspace`: the absolute path of the project folder.
   action and plan progress. Use it to answer "where is my session?".
 - `handover_brief` (optional `session`): the exact brief the next provider would get. Use it
   to review what will be handed over, or to continue the work yourself from that brief.
+- `get_reference` (optional `topic`): PlumbCode's guides, full CLI help with exit codes, the
+  `.plumbcode/config.json` JSON Schema and example configs. Call it before suggesting a command.
+
+## MCP resources and prompts
+
+The same reference is served as resources: `plumbcode://guide/<topic>` (first-run, setup,
+session, handover, local, agent, reports, ci), `plumbcode://docs/cli`, `plumbcode://schema/config`
+and `plumbcode://examples/config-default` / `config-local-only`. Prompts: `check_setup`,
+`review_handover` and `continue_session`.
 
 ## Equivalent CLI commands
 
@@ -28,6 +37,8 @@ All take `workspace`: the absolute path of the project folder.
 - Handover brief: `plumbcode checkpoint --brief`
 - List sessions: `plumbcode history`
 - Try it with simulated providers: `plumbcode demo`
+- Step-by-step guides: `plumbcode guide` (then `plumbcode guide setup`, `session`, ...)
+- Reports: `plumbcode report --out plumbcode-report` (HTML, JSON, JUnit XML, Markdown)
 - Start a session: `plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix"`
 - Run it with automatic handover: `plumbcode run --stream`
 
