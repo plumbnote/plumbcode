@@ -15,6 +15,8 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Added
 
+- When no provider CLI is ready, `doctor`, `start` and `run`/`resume --run` (exit 3) list the CLIs PlumbCode looked for on `PATH`, in routing order, with an install command or link for each, and point to `plumbcode demo`.
+- `plumbcode <command> --help` now describes the command, not only its flags.
 - Trust gate for executable config: `command`, `extra_args`, `verify_command`, `hooks` and `allow_auto_approve` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.
 - `plumbcode config --timeout PROVIDER SECONDS`; the default provider timeout is now 2 hours (0 means no limit).
 - `ProjectConfig.allow_auto_approve`: adapters that approve their own tool calls (kimi) are used only for an explicit `--provider` unless you opt in.
@@ -29,6 +31,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Changed
 
+- `plumbcode providers` without `--check` shows `[ENABLED]` instead of `[READY]`, because availability was not probed. `--json` rows gain `"checked"`.
 - A provider that exits 0 without a `verify_command` is recorded as `unverified`, not `completed`, and no plan steps are ticked. Configure `verify_command` to get `completed`.
 - The handover diff is taken against the commit the session started from, so work an agent committed is included.
 - "Local only" is decided by the adapter (and, for Ollama, a loopback host and a non-cloud model), not by a config flag.
@@ -37,7 +40,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 - CI runs Python 3.10 to 3.13 on Ubuntu and Windows and 3.12 on macOS, plus Ruff; GitHub Actions are pinned by commit SHA; release notes come from this file and releases carry `SHA256SUMS`. The package version is read from `plumbcode.__version__` only.
 - `plumbcode demo` runs its two simulated providers as real subprocesses through the same adapter pipeline as a provider CLI. They are named `simulated-*` everywhere, the second one refuses to act without the handed-over evidence, and the pass/fail evidence comes from PlumbCode's own test runs.
 - Project status is stated as beta; the PyPI classifier is `4 - Beta`.
-- Errors go to stderr with a next step. Exit codes: 0, 1 (not completed or not found), 2 (bad input or corrupt state), 130 (Ctrl+C).
+- Errors go to stderr with a next step. Exit codes are listed under "Upgrade notes" above.
 - Links, installers and package metadata point at `github.com/plumbnote/plumbcode`.
 - Removed unused imports; added `.gitleaks.toml` and a broader `.gitignore`.
 
@@ -54,7 +57,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 - Two PlumbCode processes saving in one repo no longer crash with `PermissionError` (unique temp files, short retry).
 - Redaction now covers Stripe `sk_live_`/`sk_test_`, `hf_`, `glpat-`, `npm_` tokens, `Authorization: Basic`, values starting with `$` that are not `$VAR`, dotted values, and short values of exact secret names (`PASSWORD=hunter2`).
 - A huge `retry-after` no longer raises `OverflowError`; cooldowns are capped at 7 days.
-- Windows: grandchild processes whose parent had already exited survived a timeout or Ctrl+C. Provider CLIs now run in a Job Object (#2).
+- Windows: grandchild processes whose parent had already exited survived a timeout or Ctrl-C. Provider CLIs now run in a Job Object (#2).
 - Progress an agent recorded with `plumbcode checkpoint` during a run was overwritten when the run ended.
 - A provider that kept returning `progress` could loop forever; provider runs per `run` are now capped.
 - `resume --provider NAME` silently used another provider when NAME was disabled or cooling down (#6).

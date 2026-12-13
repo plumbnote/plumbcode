@@ -18,7 +18,7 @@ from plumbcode.engine import ALL_UNAVAILABLE, SessionEngine
 from plumbcode.git_utils import is_git_repo
 from plumbcode.ledger import LedgerStore
 from plumbcode.models import RECORD_STATUSES, CommandOutcome, ProjectConfig
-from plumbcode.providers import ProviderRouter, load_config, save_config
+from plumbcode.providers import ProviderRouter, load_config, save_config, setup_help
 from plumbcode.runner import resolve_executable
 from plumbcode.trust import describe as describe_trust
 from plumbcode.trust import is_trusted, needs_trust, record_trust, revoke_trust
@@ -39,7 +39,7 @@ from plumbcode.wizard import run_init_wizard
 EXIT_OK = 0
 EXIT_NEGATIVE = 1  # ran fine; the session did not complete, was unverified, or a check failed
 EXIT_USAGE = 2  # bad flags, bad or untrusted config, missing session, corrupt state
-EXIT_RUNTIME = 3  # provider CLI or git missing, I/O error, busy workspace, internal error
+EXIT_RUNTIME = 3  # no provider CLI could start, provider network failure, I/O error, busy workspace, internal error
 EXIT_INTERRUPTED = 130
 
 
@@ -48,11 +48,19 @@ def _session_exit_code(checkpoint, event_log: list[dict]) -> int:
     if checkpoint.status == "completed":
         return EXIT_OK
     if any(e.get("summary") == "Provider execution interrupted" for e in event_log):
-        return EXIT_INTERRUPTED  # Ctrl+C reached the provider; the runner recorded it and returned
+        return EXIT_INTERRUPTED  # Ctrl-C reached the provider; the runner recorded it and returned
     reason = checkpoint.pause_reason or ""
     if reason == ALL_UNAVAILABLE or reason.startswith("Network problem"):
         return EXIT_RUNTIME
     return EXIT_NEGATIVE
+
+
+def _print_setup_help(router: ProviderRouter) -> None:
+    """On stderr: which provider CLIs were looked for and how to install one (nothing if one is ready)."""
+    text = setup_help(router)
+    if text:
+        sys.stdout.flush()
+        print(text, file=sys.stderr)
 
 
 def _workspace(value: str) -> Path:
@@ -274,7 +282,7 @@ def _cmd_providers(args: argparse.Namespace) -> int:
             )
         )
         if not args.check:
-            print("Availability not probed; add --check to test CLIs and Ollama.")
+            print("ENABLED = availability not probed; add --check to test CLIs and Ollama.")
     return 0
 
 
@@ -303,6 +311,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
     print(f"Session {checkpoint.session_id} - status={checkpoint.status}")
     if checkpoint.active_provider:
         print(f"Active provider: {checkpoint.active_provider}")
+    _print_setup_help(engine.router)
     if checkpoint.pause_reason:
         print(f"Paused: {checkpoint.pause_reason}")
         return EXIT_NEGATIVE
@@ -598,6 +607,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
                 on_event=on_event,
             )
             print(render_handover_timeline(final_cp, use_color=use_color))
+            if final_cp.pause_reason == ALL_UNAVAILABLE:
+                _print_setup_help(router)
             return _session_exit_code(final_cp, event_log)
         print(f"Would continue with provider {provider.name} (nothing changed; add --run to execute).")
         print(clean_multiline(brief))
@@ -645,6 +656,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
     else:
         print(render_handover_timeline(final_cp, use_color=use_color))
+    if final_cp.pause_reason == ALL_UNAVAILABLE:
+        _print_setup_help(router)
     return _session_exit_code(final_cp, event_log)
 
 
@@ -743,9 +756,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Try it:  plumbcode demo        (simulated providers, no accounts)\n"
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
-            "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified), "
+            "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified) or doctor found a problem, "
             "2 bad input, config or untrusted config, no session, corrupt state; "
-            "3 provider CLI/git missing, I/O error, busy workspace; 130 interrupted."
+            "3 no provider CLI could start, provider network failure, I/O error, busy workspace; 130 interrupted."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -777,6 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     def add(*a, **k):
+        k.setdefault("description", k.get("help"))  # `plumbcode <cmd> --help` says what <cmd> does
         return sub.add_parser(*a, parents=[common], **k)
 
     trust_help = "Trust the commands in .plumbcode/config.json (command, extra_args, verify_command, hooks) and run them"

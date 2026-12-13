@@ -310,6 +310,7 @@ def run_doctor(
         statuses = router.list_statuses(check_availability=True)
     adapters = router.get_adapters()
     any_ready = False
+    looked_for: list[str] = []
     for row in statuses:
         name = row["name"]
         adapter = adapters.get(name)
@@ -343,14 +344,13 @@ def run_doctor(
                 DoctorCheck("provider", name, "ok", f"{'server responding' if name == 'ollama' else 'installed'}{_cli_version(adapter)}{level}")
             )
         else:
-            checks.append(
-                DoctorCheck(
-                    "provider",
-                    name,
-                    "warn",
-                    f"{row.get('reason') or 'unavailable'}{level}",
-                )
-            )
+            reason = row.get("reason") or "unavailable"
+            if adapter and ("not found on PATH" in reason or "not responding" in reason):
+                if not adapter.auto_approves or config.allow_auto_approve:  # manual-only ones are never picked
+                    looked_for.append(f"`{adapter.command_name}`")
+                hint = "start it: `ollama serve`" if "not responding" in reason else f"install: {adapter.install_hint}"
+                reason += f" ({hint})"
+            checks.append(DoctorCheck("provider", name, "warn", f"{reason}{level}"))
 
     # 5. Session checkpoints: corrupt files and leftovers from an interrupted write
     ckpt_dir = workspace / ".plumbcode" / "checkpoints"
@@ -376,7 +376,13 @@ def run_doctor(
                 "routing",
                 "eligibility",
                 "warn",
-                "no configured provider is currently ready (install a CLI, start Ollama, or wait for cooldowns)",
+                (
+                    f"no provider is ready to run; looked for {', '.join(looked_for)} on PATH. "
+                    if looked_for
+                    else "no provider is ready to run. "
+                )
+                + "Install one (see the provider rows) and sign in to it once, or wait for cooldowns; "
+                "`plumbcode demo` works without any provider",
             )
         )
 

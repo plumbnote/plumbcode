@@ -74,6 +74,8 @@ plumbcode demo            # end-to-end handover with simulated providers, about 
 plumbcode history         # every session in this workspace
 ```
 
+No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
+
 From source instead (for development):
 
 ```bash
@@ -193,7 +195,7 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode wizard` | Interactive setup wizard with PlumbCenter `~/.plumbnote/providers.json` detection |
 | `plumbcode config` | View or update provider order, `local_only`, enable/disable, `--verify COMMAND`, `--timeout PROVIDER SECONDS`, `--cooldown` / `--clear-cooldown` |
 | `plumbcode trust` | Review and approve the commands a workspace's config runs (`--revoke` to forget) |
-| `plumbcode providers` | Render structured provider table with readiness, cooldowns, and `--check` live probes |
+| `plumbcode providers` | Render structured provider table with cooldowns; without `--check` an enabled provider shows `[ENABLED]` (not probed), with `--check` `[READY]` or `[UNAVAILABLE]` |
 | `plumbcode start` | Start a new session with goal, plan steps, and acceptance criteria |
 | `plumbcode checkpoint` | Inspect, render handover brief (`--brief`), or update steps, decisions, and command outcomes |
 | `plumbcode status` | Render structured session status panel with plan progress bar |
@@ -210,15 +212,17 @@ Global flags: `--workspace PATH`, `--no-color` and `--debug` (before or after th
 
 ## Exit codes
 
-The same table in every Plumb app. Errors go to stderr as one line, never a traceback; add `--debug` (or set `PLUMB_DEBUG=1`) to see one.
+The same table in every Plumb app:
 
 | Code | Meaning |
 |---|---|
 | 0 | Success; nothing wrong found |
-| 1 | Ran fine, and the result is negative: a problem/finding/alert/regression was found, a check failed, or a gated call was denied or held |
-| 2 | Usage, configuration or input error (bad flags, bad config file, unreadable/invalid/empty input). argparse already exits 2. |
+| 1 | Ran fine, and the result is negative: a problem/finding/alert/regression was found, a check failed, or a gated call was denied |
+| 2 | Usage, configuration or input error (bad flags, bad config file, unreadable/invalid/empty input) |
 | 3 | Runtime/environment error the user did not cause directly (network, I/O, missing dependency or tool, unexpected internal error) |
 | 130 | Interrupted (Ctrl-C) |
+
+Errors go to stderr as one line, never a traceback; add `--debug` (or set `PLUMB_DEBUG=1`) to see one.
 
 In PlumbCode:
 
@@ -308,7 +312,7 @@ install.sh, install.ps1   one-line installers
 | Login or API key problem | Session stops as `failed` with "Authentication failure"; no cooldown, no handover |
 | DNS, TLS or connection error | Session stops as `failed` with "Network problem"; no cooldown, no handover |
 | Any other non-zero exit | Session stops as `failed` with the CLI's own message |
-| Timeout (default 2 hours, configurable) or Ctrl+C | The whole process tree is killed (a Job Object on Windows, a process group elsewhere); session `paused`, the command is flagged "verify before retrying" |
+| Timeout (default 2 hours, configurable) or Ctrl-C | The whole process tree is killed (a Job Object on Windows, a process group elsewhere); session `paused`, the command is flagged "verify before retrying" |
 | CLI not installed | Skipped without cooldown; next provider in the order |
 | Exit 0 | `verify_command` decides; without one the session is `unverified` |
 
