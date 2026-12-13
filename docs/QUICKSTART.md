@@ -13,7 +13,7 @@ pipx install plumbcode          # or: pip install plumbcode
 plumbcode --version
 ```
 
-You should see `plumbcode 1.3.0` (or newer). The one-line installers in the
+You should see `plumbcode 1.3.1` (or newer). The one-line installers in the
 [README](https://github.com/plumbnote/plumbcode#install) do the same without pipx.
 
 ## 2. Watch a handover (no account needed)
