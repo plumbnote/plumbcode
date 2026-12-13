@@ -7,7 +7,9 @@ What we plan next for PlumbCode. Ideas and votes are welcome as
 
 - [x] 1.2.0: MCP server for Claude, Cursor, VS Code, Codex, Gemini CLI and OpenCode; Claude skill;
   `verify_command`; trust for repository configs; per-provider `route`; published to PyPI.
-- [x] PlumbCheck parity: MCP resources, prompts and `get_reference`; Claude Code plugin;
+- [x] 1.3.0: the full-screen app (`plumbcode tui`, `plumbcode[tui]`) with a Start Menu shortcut
+  from the Windows installer; Plumbnote look and feel.
+- [x] PlumbCheck parity (1.3.0): MCP resources, prompts and `get_reference`; Claude Code plugin;
   MCP Registry metadata; docs site with guides and a measured benchmark; runnable examples;
   `plumbcode guide`; HTML, JSON, JUnit and Markdown reports; a GitHub Action; an update check
   you can turn off.

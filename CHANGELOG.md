@@ -5,7 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-13
+
+### Upgrade notes
+
+- The full-screen app needs the optional extra: `pipx install "plumbcode[tui]"` (or `pip install "plumbcode[tui]"`). The plain `plumbcode` install still has zero runtime dependencies.
+- The one-line installers now install the v1.3.0 release tag by default.
 
 ### Added
 
@@ -16,13 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update check: at most once a day in an interactive terminal, PlumbCode asks GitHub for the latest release in the background and says when a newer one exists. Off with `plumbcode update-check --off` or `PLUMBCODE_NO_UPDATE_CHECK=1`; never in CI or for `plumbcode mcp`.
 - A GitHub Action (`action.yml`) that runs the offline demo or reports recorded sessions, with a job summary and a pull request comment.
 - Claude Code plugin and marketplace (`plugins/plumbcode`, `.claude-plugin/marketplace.json`), MCP Registry metadata (`server.json`) and a publish job after the PyPI upload.
+- Windows installer (`install.ps1`): installs `plumbcode[tui]` and adds a per-user Start Menu shortcut, PlumbCode, that opens the full-screen app (`PLUMBCODE_NO_SHORTCUT=1` skips it).
 - Documentation site (GitHub Pages, `docs/`) with a quickstart, guides, privacy page, blog and a measured benchmark (`scripts/benchmark.py`); runnable `examples/`; SUPPORT, ROADMAP and CODE_OF_CONDUCT.
 
 ### Changed
 
 - PlumbNote look and feel: terminal colours come from the family design tokens (24-bit where the terminal supports it), headings are bold instead of cyan, the accent marks only the next action and the active provider, and statuses are soft tints in sentence case. `--help` lists one command per row, `guide` highlights the commands to type, and the HTML report and docs site use the family palette in light and dark. Plain output (`NO_COLOR`, `--no-color`, pipes), exit codes and `--json` are unchanged. See docs/UI_AUDIT.md.
+- CI: GitHub Actions updated (`actions/checkout` 7.0.1, `actions/setup-python` 7.1.0, `actions/upload-artifact` 7.0.2, `actions/download-artifact` 8.0.2).
 
-## [1.2.0] - Unreleased
+## [1.2.0] - 2026-12-13
 
 ### Upgrade notes
 
@@ -111,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reproducible CSV parser handover demo with simulated quota limit and real `pytest` execution.
 - Initial README, assets, and unit tests for checkpoints, routing, and CLI/demo flows.
 
+[1.3.0]: https://github.com/plumbnote/plumbcode/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/plumbnote/plumbcode/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/plumbnote/plumbcode/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/plumbnote/plumbcode/compare/2d75a71...v1.0.0

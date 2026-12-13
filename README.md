@@ -1,16 +1,22 @@
-<img src="https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/plumbcode.png" alt="PlumbCode" width="580">
-
 # PlumbCode
 
 <!-- mcp-name: io.github.plumbnote/plumbcode -->
+
+<img src="https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/plumbcode.png" alt="PlumbCode" width="580">
+
+![The PlumbCode app (plumbcode tui): session, plan, agents in handover order, live output, diff and test evidence.](https://raw.githubusercontent.com/plumbnote/plumbcode/main/docs/design/tui-dark.svg)
+
+![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/handover.gif)
+
+*The app, then a concept animation (not a recording; for the real thing, run `plumbcode demo`).*
+
+When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
 
 [![CI](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/plumbnote/plumbcode)](https://github.com/plumbnote/plumbcode/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
-
-When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
 
 **Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [App (TUI)](docs/TUI.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Look and feel](docs/UI_AUDIT.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
 
@@ -31,10 +37,43 @@ curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh
 Or from PyPI with pipx (or pip) on any OS:
 
 ```bash
-pipx install plumbcode
+pipx install "plumbcode[tui]"     # the CLI and the full-screen app
+pipx install plumbcode            # the CLI only, zero runtime dependencies
 ```
 
-You need Python 3.11+ and Git. The two installers install the v1.2.0 release tag; pipx installs the latest release on PyPI (see [Installer details](#installer-details)).
+You need Python 3.11+ and Git. The two installers install the v1.3.0 release tag; pipx installs the latest release on PyPI. The Windows installer includes the app and adds a **PlumbCode** entry to the Start Menu that opens it; `install.sh` installs the CLI only; on macOS and Linux use `pipx install "plumbcode[tui]"` to get the app as well (see [Installer details](#installer-details)).
+
+## The app
+
+```bash
+plumbcode tui            # in your Git repo; or plumbcode-tui, or the Start Menu entry on Windows
+```
+
+`plumbcode tui` is the main way to use PlumbCode: a full-screen terminal app over the same
+sessions and `.plumbcode/` files as the CLI, so you can switch between the two at any time.
+
+- **Left:** the session (ID, status, active agent, goal, next action, branch), the plan with each
+  step's state, and the agent CLIs in handover order (looked up on `PATH`, never started; Ollama
+  gets one ping to its server).
+- **Tabs:** live output while an agent runs, the diff since the session started, the test
+  evidence (including PlumbCode's own `verify_command` runs), the timeline, the handover brief and
+  every session in the workspace (Enter opens one).
+
+| Key | Does | CLI equivalent |
+| --- | --- | --- |
+| `n` | Start a session: goal, plan (one step per line), first action | `plumbcode start` |
+| `r` | Run the session with automatic handover (resumes a paused one) | `plumbcode run` / `plumbcode resume --run` |
+| Enter on an agent | Hand the session to that agent and run it | `plumbcode resume --provider NAME --run` |
+| `h` | Hand over now, with a reason; optionally put the agent on cooldown | `plumbcode handover` |
+| `F5` | Refresh | |
+| `d` | Light or dark | |
+| `?` | The guides (opens by itself the first time, when there is no session) | `plumbcode guide` |
+| `q` | Quit (not while an agent runs; `Ctrl+Q` quits anyway) | |
+
+Running an agent is a real AI session that edits files, exactly as with `plumbcode run`, and
+commands from a repository's config run only after you trust them (the app shows them and asks).
+Textual is an optional extra, so the CLI keeps zero runtime dependencies; without it
+`plumbcode tui` prints the install command and exits `3`. More in [The app](docs/TUI.md).
 
 ## First run
 
@@ -43,22 +82,6 @@ plumbcode demo
 ```
 
 No account, API key or config needed. It takes a few seconds and runs anywhere. `plumbcode guide` then walks you through each workflow step by step (`plumbcode guide setup`, `session`, `local`, `agent`, `reports`, `ci`). PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
-
-## The app
-
-```bash
-pipx install "plumbcode[tui]"
-plumbcode tui
-```
-
-`plumbcode tui` (or `plumbcode-tui`) is a full-screen terminal app over the same sessions: the
-workspace, task, goal and plan; which agent CLIs are ready; live output while an agent runs; the
-diff and the test evidence. `n` starts a session, `r` runs it, Enter on an agent hands the session
-to that agent, `h` hands over, `?` opens the guides. Textual is an optional extra, so the CLI keeps
-zero runtime dependencies; without it `plumbcode tui` prints the install command. See
-[The app](docs/TUI.md).
-
-![PlumbCode app](docs/design/tui-dark.svg)
 
 ## Use it from Claude, Cursor, VS Code or your terminal agent
 
@@ -107,13 +130,9 @@ plumbcode run --stream                    # runs the first provider, hands over 
 
 **Project status: beta.** The engine (checkpoints, limit detection, cooldowns, handover, resume) is covered by an automated test suite and by `plumbcode demo`, which runs the whole flow with simulated providers. The five provider adapters build command lines that were checked against each CLI's own `--help` on 2026-12-08. **No adapter has been verified with a live, paid session yet**; see [Supported provider adapters](#supported-provider-adapters) for the exact level of each. Zero third-party runtime dependencies.
 
-![Concept animation showing Claude Code reaching its limit after a failing test, then Codex continuing from that test in the same workspace.](https://raw.githubusercontent.com/plumbnote/plumbcode/main/assets/handover.gif)
-
-*Concept animation, not a recording. For the real thing, run `plumbcode demo`.*
-
 ### Installer details
 
-The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the v1.2.0 release tag. `PLUMBCODE_REF=main` installs the unreleased `main` branch instead; do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which 1.2.0 fixes. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbcode` or `%LOCALAPPDATA%\plumbcode`), and never touch your system Python. By default they install the v1.3.0 release tag. `PLUMBCODE_REF=main` installs the unreleased `main` branch instead; do not pin v1.1.0: it can run a program planted in the checkout (`claude.bat`, `git.exe`), which 1.2.0 fixes. `install.ps1` installs `plumbcode[tui]` and adds a per-user Start Menu shortcut, `PlumbCode`, that opens the app in a console (no admin rights; `PLUMBCODE_NO_SHORTCUT=1` skips it). `install.sh` installs the CLI without the app. Prefer to read before you pipe? Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 No provider CLI installed yet? `doctor`, `start` and `run` say which CLIs PlumbCode looked for on `PATH` (`claude`, `codex`, `opencode`, `ollama`; `kimi` only with `allow_auto_approve`) and how to install each one, for example `npm install -g @openai/codex`. `run` then exits `3`. `demo` needs none of them.
 
@@ -276,7 +295,7 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode mcp` | Run the read-only MCP server on stdio; `mcp setup --client NAME` connects Claude Desktop, Cursor, VS Code, Claude Code, Codex, Gemini CLI or OpenCode (`--print` writes nothing) |
 | `plumbcode skill` | `install` copies the Claude skill to `~/.claude/skills/plumbcode/`; `path` prints the packaged `SKILL.md` |
 
-Global flags: `--workspace PATH`, `--no-color` and `--debug` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
+Scripts: `plumbcode` and `plumbcode-tui` (the same as `plumbcode tui`). Global flags: `--workspace PATH`, `--no-color` and `--debug` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
 ## Exit codes
 
@@ -352,7 +371,8 @@ All optional. PlumbCode has no `.env` file; it reads these from the process envi
 | `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
 | `PLUMBCODE_NO_UPDATE_CHECK` | all commands | `1` turns off the daily check for a newer release on GitHub (also `plumbcode update-check --off`) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never logged) when reporting PlumbCenter credentials |
-| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.2.0`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
+| `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.3.0`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
+| `PLUMBCODE_NO_SHORTCUT` | `install.ps1` | `1` skips the Start Menu shortcut to the app |
 
 ## Project structure
 
@@ -380,11 +400,12 @@ src/plumbcode/
   wizard.py       interactive setup
   ui.py           dependency-free tables, panels and timeline rendering
   demo.py         self-contained handover demo with simulated providers
+  tui.py          `tui`, the full-screen app (optional Textual extra)
 tests/            pytest suite (no network, no real provider accounts)
 docs/             guides and the GitHub Pages site (Jekyll), blog and benchmark
 examples/         runnable examples, each with a README
 plugins/plumbcode Claude Code plugin (MCP server + skill); .claude-plugin/ is the marketplace
-scripts/          benchmark and the Action's pull request comment
+scripts/          benchmark, screenshots and the Action's pull request comment
 action.yml        the GitHub Action
 server.json       MCP Registry metadata
 install.sh, install.ps1   one-line installers
