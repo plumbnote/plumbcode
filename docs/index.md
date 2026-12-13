@@ -15,6 +15,7 @@ plumbcode demo          # a full handover with simulated providers: no account, 
 ## Start here
 
 - [Quickstart](QUICKSTART.md): from install to your first real session, step by step.
+- [The app](TUI.md): `plumbcode tui`, a full-screen terminal app for sessions, agents, diff and tests.
 - [Connect your agent](CONNECT_YOUR_AGENT.md): Claude Desktop, Claude Code (plugin), Cursor, VS Code, Codex, Gemini CLI, OpenCode.
 - [Providers and routing](PROVIDERS_AND_ROUTING.md): order, cooldowns, handover, `route`.
 - [Local vs cloud](LOCAL_VS_CLOUD.md): what stays on your machine and what does not.

@@ -9,11 +9,11 @@ git clone https://github.com/plumbnote/plumbcode.git
 cd plumbcode
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev,tui]"     # tui: Textual, for the app and its tests
 pytest -v
 ```
 
-PlumbCode intentionally has **zero third-party runtime dependencies** (Python 3.11+ standard library only). Keep runtime code dependency-free unless there is an explicit architectural decision to add a dependency.
+PlumbCode intentionally has **zero third-party runtime dependencies** (Python 3.11+ standard library only). The one exception is the optional `tui` extra (Textual), imported only by `plumbcode/tui.py` and only when you run `plumbcode tui`. Keep runtime code dependency-free unless there is an explicit architectural decision to add a dependency.
 
 ## Pull Request Workflow
 

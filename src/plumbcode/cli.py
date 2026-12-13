@@ -628,6 +628,23 @@ def _stream_printer(enabled: bool, use_color: bool):
     return lambda ev: print(render_streaming_event(ev, use_color=use_color), flush=True)
 
 
+def run_session(engine, checkpoint, *, resume=False, provider=None, max_handovers=4, on_event=None, on_not_active=None):
+    """`run` (and, with resume=True, `resume --run`) without the printing; the TUI uses it too.
+
+    Takes the run lock before re-checking the session, because the re-check saves it.
+    """
+    with workspace_lock(engine.workspace_dir):
+        # run_with_handover trusts the stored provider, so re-check eligibility here:
+        # local-only mode, enabled flags, or cooldowns may have changed since.
+        if resume or checkpoint.status == "active":
+            checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id, provider_override=provider)
+        if checkpoint.status != "active" and on_not_active is not None:
+            on_not_active(checkpoint)
+        return engine.run_with_handover(
+            checkpoint, engine.router.get_adapters(), max_handovers=max_handovers, on_event=on_event
+        )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     router = ProviderRouter(workspace)
@@ -638,28 +655,23 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if refused is not None:
         return refused
 
-    with workspace_lock(workspace):  # before the re-check below saves the session
-        # run_with_handover trusts the stored provider, so re-check eligibility here:
-        # local-only mode, enabled flags, or cooldowns may have changed since.
-        if checkpoint.status == "active":
-            checkpoint, _, _ = engine.resume_session(session_id=checkpoint.session_id)
+    def not_active(cp) -> None:
+        hint = f"Session is {cp.status}; nothing was executed."
+        if cp.status == "paused":
+            hint += " Verify the workspace, then use `plumbcode resume`."
+        print(hint, file=sys.stderr)
 
-        if checkpoint.status != "active":
-            hint = f"Session is {checkpoint.status}; nothing was executed."
-            if checkpoint.status == "paused":
-                hint += " Verify the workspace, then use `plumbcode resume`."
-            print(hint, file=sys.stderr)
-
-        final_cp, event_log = engine.run_with_handover(
-            checkpoint,
-            router.get_adapters(),
-            max_handovers=args.max_handovers,
-            on_event=_stream_printer(args.stream and not args.json, use_color),
-        )
-        if args.json:
-            print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
-        else:
-            print(render_handover_timeline(final_cp, use_color=use_color))
+    final_cp, event_log = run_session(
+        engine,
+        checkpoint,
+        max_handovers=args.max_handovers,
+        on_event=_stream_printer(args.stream and not args.json, use_color),
+        on_not_active=not_active,
+    )
+    if args.json:
+        print(json.dumps({"checkpoint": final_cp.to_dict(), "event_log": event_log}, indent=2))
+    else:
+        print(render_handover_timeline(final_cp, use_color=use_color))
     if final_cp.pause_reason == ALL_UNAVAILABLE:
         _print_setup_help(router)
     return _session_exit_code(final_cp, event_log)
@@ -734,6 +746,19 @@ def _cmd_guide(args: argparse.Namespace) -> int:
     return guide.run(args.topic, print_all=args.print_all, use_color=_use_color(args))
 
 
+TUI_INSTALL_HINT = 'the full-screen app needs the optional "tui" extra. Install it with: pip install "plumbcode[tui]"'
+
+
+def _cmd_tui(args: argparse.Namespace) -> int:
+    try:
+        from plumbcode import tui
+    except ImportError as exc:
+        if (exc.name or "").split(".")[0] not in ("textual", "rich"):
+            raise
+        return _fail(TUI_INSTALL_HINT, EXIT_RUNTIME)
+    return tui.run(_workspace(args.workspace))
+
+
 def _cmd_update_check(args: argparse.Namespace) -> int:
     if args.off or args.on:
         path = updater.set_enabled(bool(args.on))
@@ -781,6 +806,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Try it:  plumbcode demo        (simulated providers, no accounts)\n"
+            "App:     plumbcode tui         (full-screen terminal app; pip install \"plumbcode[tui]\")\n"
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
             "From an AI app or agent:  plumbcode mcp setup  (Claude, Cursor, VS Code, Codex, Gemini CLI, OpenCode)\n"
@@ -1001,6 +1027,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Print every step at once instead of one step per Enter")
     p_guide.set_defaults(func=_cmd_guide)
 
+    p_tui = add("tui", help='Full-screen terminal app: session, agents, live output, diff and tests (needs plumbcode[tui])')
+    p_tui.set_defaults(func=_cmd_tui)
+
     p_update = add(
         "update-check",
         help="Check GitHub for a newer PlumbCode release now, or turn the daily check on or off",
@@ -1024,6 +1053,11 @@ def _tolerate_unencodable_output() -> None:
 
 def _debug_enabled(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "debug", False)) or os.environ.get("PLUMB_DEBUG", "") not in ("", "0")
+
+
+def tui_main() -> int:
+    """The `plumbcode-tui` script: `plumbcode tui` with any global flags passed through."""
+    return main([*sys.argv[1:], "tui"])
 
 
 def main(argv: list[str] | None = None) -> int:

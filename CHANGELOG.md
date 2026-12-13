@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `plumbcode tui` (and `plumbcode-tui`): a full-screen terminal app built on Textual, as the optional `plumbcode[tui]` extra. It shows the session, plan, agents, live output, diff and test evidence, and starts, runs and hands over sessions through the same engine as the CLI. See docs/TUI.md.
 - `plumbcode report` writes HTML and JUnit XML too (`--format html|junit`), and `--out DIR` writes `report.html`, `report.json`, `junit.xml` and `report.md` at once. JSON and Markdown reports now also list each session's result; the existing ledger keys are unchanged.
 - `plumbcode guide`: step-by-step walkthroughs of the main workflows.
 - MCP server: resources (guides, full CLI help, config JSON Schema, example configs), three prompts (`check_setup`, `review_handover`, `continue_session`), server `instructions`, and a `get_reference` tool for clients that only support tools.

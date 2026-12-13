@@ -20,11 +20,13 @@ TOKENS = {
         "accent": "#a5b4fc", "text_primary": "#ecedf0", "text_secondary": "#b6b9c1", "text_muted": "#8d919b",
         "success": "#4cc38a", "success_soft": "#14271e", "warning": "#e3b341", "warning_soft": "#2b2413",
         "danger": "#f2766b", "danger_soft": "#2e1a19", "neutral": "#9a9ea8", "neutral_soft": "#23252c",
+        "bg_window": "#0e0f12", "bg_sidebar": "#121317", "bg_surface": "#17181d", "border_default": "#2f323a",
     },
     "light": {
         "accent": "#4f46e5", "text_primary": "#15171c", "text_secondary": "#41454e", "text_muted": "#646974",
         "success": "#177340", "success_soft": "#e5f4ea", "warning": "#8a5a00", "warning_soft": "#fdf3d8",
         "danger": "#c4302b", "danger_soft": "#fdeceb", "neutral": "#525862", "neutral_soft": "#eceef1",
+        "bg_window": "#f6f7f9", "bg_sidebar": "#eff1f4", "bg_surface": "#ffffff", "border_default": "#d3d6dc",
     },
 }
 # Terminals without 24-bit colour get the nearest of the 16 standard colours, and no tints.

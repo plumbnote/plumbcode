@@ -46,7 +46,7 @@ jobs:
           git config --global user.email "ci@example.invalid"
 
       - name: Install package
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,tui]"
 
       - name: Run tests
         run: pytest -v

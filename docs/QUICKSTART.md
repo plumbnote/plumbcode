@@ -102,6 +102,7 @@ You get `report.html`, `report.json`, `junit.xml` and `report.md`. See [Reports]
 
 ## Next
 
+- [The app](TUI.md): `plumbcode tui` shows all of the above in one screen (`pip install "plumbcode[tui]"`).
 - [Connect your agent](CONNECT_YOUR_AGENT.md) to ask Claude, Cursor or VS Code about your sessions.
 - [Providers and routing](PROVIDERS_AND_ROUTING.md) for cooldowns, manual handovers and `route`.
 - [Troubleshooting](TROUBLESHOOTING.md) if something does not work.

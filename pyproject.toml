@@ -45,8 +45,11 @@ Changelog = "https://github.com/plumbnote/plumbcode/blob/main/CHANGELOG.md"
 
 [project.scripts]
 plumbcode = "plumbcode.cli:main"
+plumbcode-tui = "plumbcode.cli:tui_main"
 
 [project.optional-dependencies]
+# The full-screen app (`plumbcode tui`); the CLI itself has no runtime dependencies.
+tui = ["textual>=1.0"]
 dev = ["pytest>=7"]
 
 [tool.setuptools.dynamic]
