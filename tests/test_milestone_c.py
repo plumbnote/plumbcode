@@ -341,7 +341,7 @@ class TestPR7ReviewerRegressions:
             cp,
             {"claude-code": MissingAdapter(), "codex": ReadyAdapter()},
         )
-        assert final_cp.status == "completed"
+        assert final_cp.status == "unverified"
         assert final_cp.active_provider == "codex"
         assert hook_log.read_text(encoding="utf-8").splitlines() == [
             "pre_handover",

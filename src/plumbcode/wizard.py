@@ -106,7 +106,7 @@ def run_init_wizard(
 
     order = _known_order(requested, config, output_fn)
     if local_only:
-        order = [name for name in order if config.providers[name].local] or ["ollama"]
+        order = [name for name in order if name == "ollama"] or ["ollama"]
     elif not order:
         output_fn("No known providers given; using the default order.")
         order = list(ProjectConfig.default().provider_order)

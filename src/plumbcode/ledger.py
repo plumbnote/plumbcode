@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plumbcode.checkpoint import redact_secrets
+from plumbcode.checkpoint import ensure_state_dir, redact_secrets, refuse_redirect
 
 
 def _md_cell(text: str) -> str:
@@ -22,7 +22,7 @@ class LedgerEntry:
 
     timestamp: str
     session_id: str
-    event_type: str  # session_start | provider_run | handover | quota_limit | hook_run | session_complete | session_pause
+    event_type: str  # session_start | provider_run | handover | hook_run
     provider: str | None = None
     from_provider: str | None = None
     to_provider: str | None = None
@@ -73,7 +73,8 @@ class LedgerStore:
         if not entry.timestamp:
             entry.timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         entry.reason = redact_secrets(entry.reason)
-        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_state_dir(self.workspace_dir)
+        refuse_redirect(self.ledger_path, self.workspace_dir)
         line = json.dumps(entry.to_dict(), ensure_ascii=False)
         with open(self.ledger_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -117,8 +118,6 @@ class LedgerStore:
                 total_cooldown += e.cooldown_seconds
                 if e.cooldown_seconds > 0 and e.from_provider:
                     quota_limits[e.from_provider] = quota_limits.get(e.from_provider, 0) + 1
-            elif e.event_type == "quota_limit" and e.provider:
-                quota_limits[e.provider] = quota_limits.get(e.provider, 0) + 1
             elif e.event_type == "hook_run":
                 hook_runs += 1
 
