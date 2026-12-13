@@ -10,7 +10,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from plumbcode import __version__
+from plumbcode import __version__, mcp
 from plumbcode.checkpoint import CheckpointStore
 from plumbcode.demo import run_demo
 from plumbcode.doctor import render_doctor_report, run_doctor
@@ -377,8 +377,16 @@ def _cmd_status(args: argparse.Namespace) -> int:
     workspace = _workspace(args.workspace)
     store = CheckpointStore(workspace)
     checkpoint = store.load(args.session)
+    if args.json:
+        print(json.dumps(status_payload(checkpoint), indent=2))
+    else:
+        print(render_status_panel(checkpoint, use_color=_use_color(args)))
+    return 0
 
-    payload = {
+
+def status_payload(checkpoint) -> dict:
+    """`status --json` and the MCP `session_status` tool."""
+    return {
         "session_id": checkpoint.session_id,
         "status": checkpoint.status,
         "verified": checkpoint.verified,
@@ -390,11 +398,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
         "plan_total": len(checkpoint.plan),
         "handovers": len(checkpoint.handover_history),
     }
-    if args.json:
-        print(json.dumps(payload, indent=2))
-    else:
-        print(render_status_panel(checkpoint, use_color=_use_color(args)))
-    return 0
 
 
 def _cmd_timeline(args: argparse.Namespace) -> int:
@@ -707,6 +710,19 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    if args.mcp_command == "setup":
+        return mcp.setup(args.client, args.print_only)
+    return mcp.serve()
+
+
+def _cmd_skill(args: argparse.Namespace) -> int:
+    if args.skill_command == "install":
+        return mcp.skill_install()
+    print(mcp.SKILL_FILE)
+    return 0
+
+
 def _ensure_git_repo(workspace: Path) -> None:
     """`start` only: `git init` a folder that is not inside any repository yet (never a nested one)."""
     git = resolve_executable("git", workspace)
@@ -737,6 +753,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Try it:  plumbcode demo        (simulated providers, no accounts)\n"
             "Set up:  plumbcode wizard && plumbcode doctor\n"
             'Use it:  plumbcode start --goal "Fix the parser" --plan "Reproduce" --plan "Fix" && plumbcode run --stream\n'
+            "From an AI app or agent:  plumbcode mcp setup  (Claude, Cursor, VS Code, Codex, Gemini CLI, OpenCode)\n"
             "Exit codes (shared by all Plumb apps): 0 ok, 1 the session did not complete (or is unverified) or doctor found a problem, "
             "2 bad input, config or untrusted config, no session, corrupt state; "
             "3 no provider CLI could start, provider network failure, I/O error, busy workspace; 130 interrupted."
@@ -922,6 +939,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--format", choices=["text", "json", "markdown"], default="text")
     p_report.add_argument("--output", metavar="PATH", help="Write report to a file instead of stdout")
     p_report.set_defaults(func=_cmd_report)
+
+    p_mcp = add(
+        "mcp",
+        help="Run the read-only MCP server (stdio) for Claude, Cursor, VS Code and terminal agents",
+    )
+    mcp_sub = p_mcp.add_subparsers(dest="mcp_command", metavar="{setup}")
+    p_setup = mcp_sub.add_parser(
+        "setup",
+        help="Connect a client to the MCP server (no --client: show what each client needs)",
+        description="Connect a client to PlumbCode's MCP server. Without --client nothing is changed.",
+    )
+    p_setup.add_argument("--client", choices=mcp.CLIENTS, help="Client to connect")
+    p_setup.add_argument("--print", dest="print_only", action="store_true", help="Print the JSON entry; write nothing")
+    p_mcp.set_defaults(func=_cmd_mcp)
+
+    p_skill = add("skill", help="Install or locate the PlumbCode skill for Claude")
+    skill_sub = p_skill.add_subparsers(dest="skill_command", required=True, metavar="{install,path}")
+    skill_sub.add_parser("install", help="Copy the skill to ~/.claude/skills/plumbcode/ (Claude Code)")
+    skill_sub.add_parser("path", help="Print where the packaged SKILL.md is (zip it to upload to Claude)")
+    p_skill.set_defaults(func=_cmd_skill)
 
     return parser
 

@@ -15,6 +15,7 @@ Work since 1.1.0, on `main`; not tagged or published.
 
 ### Added
 
+- `plumbcode mcp`: a local MCP server (stdio, standard library only) with three read-only tools: `doctor` (never starts a provider CLI), `session_status` and `handover_brief`. `plumbcode mcp setup --client {claude-desktop,cursor,vscode,claude-code,codex,gemini,opencode}` writes the client's config (keeping other servers, with a `.bak`) or prints the command to run; `--print` writes nothing. `plumbcode skill install` / `skill path` ship a Claude skill inside the package.
 - When no provider CLI is ready, `doctor`, `start` and `run`/`resume --run` (exit 3) list the CLIs PlumbCode looked for on `PATH`, in routing order, with an install command or link for each, and point to `plumbcode demo`.
 - `plumbcode <command> --help` now describes the command, not only its flags.
 - Trust gate for executable config: `command`, `extra_args`, `verify_command`, `hooks` and `allow_auto_approve` set in `.plumbcode/config.json` only run after you approve them (`plumbcode trust`, `--trust`, or a prompt). Approvals are hash-pinned in your home folder, so a cloned repo cannot pre-approve itself.

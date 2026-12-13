@@ -57,6 +57,9 @@ version = { attr = "plumbcode.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+plumbcode = ["skill/SKILL.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["allow_version_probe: keep the real doctor --version probe (PATH is still filtered)"]

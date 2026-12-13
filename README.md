@@ -40,6 +40,32 @@ plumbcode demo
 
 No account, API key or config needed. It takes a few seconds and runs anywhere. PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
 
+## Use it from Claude, Cursor, VS Code or your terminal agent
+
+`plumbcode mcp` is a local MCP server (stdio, no extra dependency) with three read-only tools. Connect a client once:
+
+```bash
+plumbcode mcp setup                          # what each client needs; changes nothing
+plumbcode mcp setup --client claude-desktop  # adds PlumbCode to Claude Desktop's config, then restart it
+plumbcode mcp setup --client cursor          # adds it to ~/.cursor/mcp.json
+plumbcode mcp setup --client vscode          # prints the .vscode/mcp.json entry to paste
+plumbcode mcp setup --client claude-code     # prints the `claude mcp add` command to run
+plumbcode mcp setup --client codex           # prints the `codex mcp add` command to run
+plumbcode mcp setup --client gemini          # adds it to ~/.gemini/settings.json (Gemini CLI)
+plumbcode mcp setup --client opencode        # prints the `opencode mcp add` command to run
+plumbcode skill install                      # Claude Code skill: when and how to use PlumbCode
+```
+
+Add `--print` to see the JSON and write nothing. An existing config keeps its other servers and gets a `.bak` copy first. For Claude.ai or Claude Desktop, zip the folder `plumbcode skill path` shows and upload it as a skill.
+
+Tools (each takes the project folder as `workspace`):
+
+- `doctor`: which provider CLIs are installed, cooling down or missing, and what to fix (never starts one).
+- `session_status`: a session's status, active provider, pause reason, goal and plan progress.
+- `handover_brief`: the brief the next provider CLI would get, with the current Git diff.
+
+No tool runs a session, hands over, trusts a config or starts a provider CLI. ChatGPT and Grok only connect to MCP servers on the internet, which PlumbCode does not offer, and there is no official local Grok CLI to set up.
+
 ## Next steps
 
 Inside your own Git repo:
@@ -219,6 +245,8 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode doctor` | Verify Git workspace, `~/.plumbnote/providers.json` (`PLUMBNOTE_HOME`), keyring credentials, and provider/quota health |
 | `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
+| `plumbcode mcp` | Run the read-only MCP server on stdio; `mcp setup --client NAME` connects Claude Desktop, Cursor, VS Code, Claude Code, Codex, Gemini CLI or OpenCode (`--print` writes nothing) |
+| `plumbcode skill` | `install` copies the Claude skill to `~/.claude/skills/plumbcode/`; `path` prints the packaged `SKILL.md` |
 
 Global flags: `--workspace PATH`, `--no-color` and `--debug` (before or after the command), `--version`. `providers`, `history`, `status`, `timeline`, `run`, and `demo` accept `--json`.
 
@@ -308,6 +336,8 @@ src/plumbcode/
   trust.py        hash-pinned approval of the commands a workspace config runs
   ledger.py       usage & handover ledger and `report` exports
   doctor.py       `doctor` health checks
+  mcp.py          `mcp` stdio server (read-only tools), `mcp setup` and `skill`
+  skill/SKILL.md  the Claude skill shipped in the package
   plumbcenter.py  optional PlumbCenter import (metadata only, never secrets)
   wizard.py       interactive setup
   ui.py           dependency-free tables, panels and timeline rendering
