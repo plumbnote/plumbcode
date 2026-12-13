@@ -1,0 +1,132 @@
+name: PlumbCode
+description: Check a PlumbCode handover offline (no accounts or keys) and publish HTML, JSON, JUnit and Markdown reports.
+author: Plumbnote
+branding:
+  icon: refresh-cw
+  color: blue
+inputs:
+  check:
+    description: '"demo" runs the end-to-end handover demo with simulated providers (offline, no keys). "report" reports the sessions already recorded in this repository''s .plumbcode/ folder.'
+    required: false
+    default: demo
+  workspace:
+    description: Repository folder for check "report".
+    required: false
+    default: .
+  package:
+    description: 'What pip installs. Default: plumbcode from PyPI at the version of this Action. Use a path (for example ".") to test a checkout.'
+    required: false
+    default: ''
+  python:
+    description: Python interpreter to install and run PlumbCode with (3.11 or later).
+    required: false
+    default: python3
+  out:
+    description: Directory for report.html, report.json, junit.xml and report.md.
+    required: false
+    default: plumbcode-report
+  summary:
+    description: Add the Markdown report to the job summary.
+    required: false
+    default: 'true'
+  upload:
+    description: Upload the report directory as a workflow artifact.
+    required: false
+    default: 'true'
+  artifact-name:
+    description: Name of the uploaded artifact (also tells PR comments of several jobs apart).
+    required: false
+    default: plumbcode-report
+  comment:
+    description: 'Post or update one results comment on the pull request: "auto" (pull request events only), "true" or "false". Needs pull-requests: write.'
+    required: false
+    default: auto
+  github-token:
+    description: Token used for the pull request comment.
+    required: false
+    default: ${{ github.token }}
+  fail-on-error:
+    description: Fail the step when a session did not pass. Set to false to only report.
+    required: false
+    default: 'true'
+outputs:
+  passed:
+    description: '"true" when every session completed and was verified.'
+    value: ${{ steps.run.outputs.passed }}
+  exit-code:
+    description: 0 passed, 1 a session did not pass, 2 bad input, 3 runtime error (the shared Plumb exit codes).
+    value: ${{ steps.run.outputs.exit-code }}
+  report-dir:
+    description: Directory containing the reports.
+    value: ${{ inputs.out }}
+runs:
+  using: composite
+  steps:
+    - name: Install PlumbCode
+      shell: bash
+      env:
+        PC_PACKAGE: ${{ inputs.package }}
+        PC_PYTHON: ${{ inputs.python }}
+      run: |
+        if [ -z "$PC_PACKAGE" ]; then
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$GITHUB_ACTION_PATH/src/plumbcode/__init__.py")
+          PC_PACKAGE="plumbcode==$version"
+        fi
+        "$PC_PYTHON" -m venv "$RUNNER_TEMP/plumbcode-venv"
+        if [ -x "$RUNNER_TEMP/plumbcode-venv/bin/python" ]; then bin="$RUNNER_TEMP/plumbcode-venv/bin"; else bin="$RUNNER_TEMP/plumbcode-venv/Scripts"; fi
+        "$bin/python" -m pip install --quiet --disable-pip-version-check "$PC_PACKAGE"
+        echo "PC_PY=$bin/python" >> "$GITHUB_ENV"
+        "$bin/python" -m plumbcode --version
+    - name: Run PlumbCode
+      id: run
+      shell: bash
+      env:
+        PC_CHECK: ${{ inputs.check }}
+        PC_WORKSPACE: ${{ inputs.workspace }}
+        PC_OUT: ${{ inputs.out }}
+        PC_SUMMARY: ${{ inputs.summary }}
+        PLUMBCODE_NO_UPDATE_CHECK: '1'
+      run: |
+        set +e
+        case "$PC_CHECK" in
+          demo)
+            ws="$RUNNER_TEMP/plumbcode-demo"
+            rm -rf "$ws"
+            "$PC_PY" -m plumbcode --no-color demo --dir "$ws" --keep
+            code=$? ;;
+          report)
+            ws="$PC_WORKSPACE"
+            code=0 ;;
+          *)
+            echo "::error title=PlumbCode::check must be \"demo\" or \"report\", not \"$PC_CHECK\"."
+            echo "exit-code=2" >> "$GITHUB_OUTPUT"; echo "passed=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+        esac
+        "$PC_PY" -m plumbcode --workspace "$ws" report --out "$PC_OUT" || code=3
+        if [ "$code" -eq 0 ]; then
+          # report mode passes only when every recorded session completed and was verified.
+          code=$("$PC_PY" -c 'import json,sys; s=json.load(open(sys.argv[1]))["sessions"]; print(0 if all(x["status"]=="completed" and x["verified"] for x in s) else 1)' "$PC_OUT/report.json") || code=3
+        fi
+        if [ "$PC_SUMMARY" = "true" ] && [ -f "$PC_OUT/report.md" ]; then cat "$PC_OUT/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" -eq 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
+        if [ "$code" -eq 1 ]; then echo "::error title=PlumbCode::A session did not complete and pass its tests. See the job summary or the $PC_OUT artifact."; fi
+        exit 0
+    - name: Comment on the pull request
+      if: always() && steps.run.outputs.exit-code != '2' && (inputs.comment == 'true' || (inputs.comment == 'auto' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')))
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PC_OUT: ${{ inputs.out }}
+        PC_KEY: ${{ inputs.artifact-name }}
+      run: '"$PC_PY" "$GITHUB_ACTION_PATH/scripts/action_comment.py" "$PC_OUT/report.md" "$PC_KEY"'
+    - name: Upload reports
+      if: always() && inputs.upload == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.out }}
+        if-no-files-found: ignore
+    - name: Fail when a session did not pass
+      if: steps.run.outputs.exit-code == '2' || steps.run.outputs.exit-code == '3' || (steps.run.outputs.exit-code == '1' && inputs.fail-on-error == 'true')
+      shell: bash
+      run: exit ${{ steps.run.outputs.exit-code }}

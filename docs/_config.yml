@@ -1,0 +1,28 @@
+title: PlumbCode
+description: >-
+  When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan,
+  Git diff and failing tests, to the next CLI in the same working tree.
+url: https://plumbnote.github.io
+baseurl: /plumbcode
+repository: plumbnote/plumbcode
+theme: minima
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-default-layout
+  - jekyll-titles-from-headings
+  - jekyll-feed
+relative_links:
+  enabled: true
+  collections: false
+permalink: /blog/:year/:month/:day/:title.html
+header_pages:
+  - QUICKSTART.md
+  - CONNECT_YOUR_AGENT.md
+  - PROVIDERS_AND_ROUTING.md
+  - TROUBLESHOOTING.md
+  - BENCHMARK.md
+  - blog.md
+minima:
+  social_links:
+    github: plumbnote

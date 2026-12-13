@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "plumbcode",
+  "version": "1.2.0",
+  "description": "Check which AI coding CLIs are ready and read PlumbCode session status and handover briefs through PlumbCode's read-only MCP server.",
+  "author": { "name": "Nikolas Stepan / Plumbnote" },
+  "homepage": "https://plumbnote.github.io/plumbcode/",
+  "repository": "https://github.com/plumbnote/plumbcode",
+  "license": "MIT",
+  "extensions": { "com.openai": { "interface": { "displayName": "PlumbCode", "shortDescription": "Hand coding sessions between AI CLIs", "longDescription": "Read-only tools: doctor (which provider CLIs are ready), session_status, handover_brief and get_reference. Needs the plumbcode command (pipx install plumbcode). Never starts a provider CLI or spends model credits.", "developerName": "Plumbnote", "category": "Developer Tools", "defaultPrompt": "Use PlumbCode to check which coding CLIs this repo can hand over to." } } }
+}

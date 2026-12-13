@@ -2,6 +2,8 @@
 
 # PlumbCode
 
+<!-- mcp-name: io.github.plumbnote/plumbcode -->
+
 [![CI](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml/badge.svg)](https://github.com/plumbnote/plumbcode/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/plumbnote/plumbcode)](https://github.com/plumbnote/plumbcode/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
@@ -9,6 +11,8 @@
 ![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
 When an AI coding CLI hits its usage limit, PlumbCode hands the task, with its goal, plan, Git diff and failing tests, to the next CLI (Claude Code, Codex, Kimi Code, OpenCode or a local Ollama model) in the same working tree.
+
+**Docs:** [plumbnote.github.io/plumbcode](https://plumbnote.github.io/plumbcode/) · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Providers and routing](docs/PROVIDERS_AND_ROUTING.md) · [Local vs cloud](docs/LOCAL_VS_CLOUD.md) · [Reports](docs/REPORTS.md) · [GitHub Action](docs/GITHUB_ACTION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) · [Benchmark](docs/BENCHMARK.md) · [Examples](examples/) · [Blog](https://plumbnote.github.io/plumbcode/blog.html)
 
 ## Install
 
@@ -24,13 +28,13 @@ macOS / Linux / WSL:
 curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 ```
 
-Or with pipx on any OS:
+Or from PyPI with pipx (or pip) on any OS:
 
 ```bash
-pipx install git+https://github.com/plumbnote/plumbcode.git@v1.2.0
+pipx install plumbcode
 ```
 
-You need Python 3.11+ and Git. All three install the v1.2.0 release (see [Installer details](#installer-details)).
+You need Python 3.11+ and Git. The two installers install the v1.2.0 release tag; pipx installs the latest release on PyPI (see [Installer details](#installer-details)).
 
 ## First run
 
@@ -38,11 +42,11 @@ You need Python 3.11+ and Git. All three install the v1.2.0 release (see [Instal
 plumbcode demo
 ```
 
-No account, API key or config needed. It takes a few seconds and runs anywhere. PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
+No account, API key or config needed. It takes a few seconds and runs anywhere. `plumbcode guide` then walks you through each workflow step by step (`plumbcode guide setup`, `session`, `local`, `agent`, `reports`, `ci`). PlumbCode builds a throwaway Git repo with a CSV bug. A simulated Claude Code writes a failing test, then hits its usage limit. PlumbCode puts it on cooldown and runs the tests itself (they fail). Then it hands the brief to a simulated Codex, which fixes the bug, and runs the tests again (they pass). [Sample output](#terminal-output).
 
 ## Use it from Claude, Cursor, VS Code or your terminal agent
 
-`plumbcode mcp` is a local MCP server (stdio, no extra dependency) with three read-only tools. Connect a client once:
+`plumbcode mcp` is a local MCP server (stdio, no extra dependency) with four read-only tools, the docs as resources, and three prompts. Connect a client once:
 
 ```bash
 plumbcode mcp setup                          # what each client needs; changes nothing
@@ -56,6 +60,8 @@ plumbcode mcp setup --client opencode        # prints the `opencode mcp add` com
 plumbcode skill install                      # Claude Code skill: when and how to use PlumbCode
 ```
 
+**Claude Code plugin** (MCP server and skill in one step, after `pipx install plumbcode`): `/plugin marketplace add plumbnote/plumbcode`, then `/plugin install plumbcode@plumbnote`. Files: [plugins/plumbcode](plugins/plumbcode/). PlumbCode is also described for the official MCP Registry as `io.github.plumbnote/plumbcode` ([server.json](server.json)).
+
 Add `--print` to see the JSON and write nothing. An existing config keeps its other servers and gets a `.bak` copy first. For Claude.ai or Claude Desktop, zip the folder `plumbcode skill path` shows and upload it as a skill.
 
 Tools (each takes the project folder as `workspace`):
@@ -63,6 +69,9 @@ Tools (each takes the project folder as `workspace`):
 - `doctor`: which provider CLIs are installed, cooling down or missing, and what to fix (never starts one).
 - `session_status`: a session's status, active provider, pause reason, goal and plan progress.
 - `handover_brief`: the brief the next provider CLI would get, with the current Git diff.
+- `get_reference`: the guides, full CLI help, config JSON Schema and example configs, for clients that only support tools.
+
+Resources (`plumbcode://guide/<topic>`, `plumbcode://docs/cli`, `plumbcode://schema/config`, `plumbcode://examples/...`), prompts (`check_setup`, `review_handover`, `continue_session`) and server instructions are described in [Connect your agent](docs/CONNECT_YOUR_AGENT.md).
 
 No tool runs a session, hands over, trusts a config or starts a provider CLI. ChatGPT and Grok only connect to MCP servers on the internet, which PlumbCode does not offer, and there is no official local Grok CLI to set up.
 
@@ -243,7 +252,9 @@ All adapters execute via `plumbcode.runner.run_subprocess` with timeout & interr
 | `plumbcode resume` | Show the brief and the provider a resume would use, changing nothing; `--run` resumes and executes (`--replay`, `--interactive`, `--stream`, `--provider`) |
 | `plumbcode run` | Execute the active session through configured provider adapters with automatic handover (`--session`, `--max-handovers`, `--stream`, `--json`) |
 | `plumbcode doctor` | Verify Git workspace, `~/.plumbnote/providers.json` (`PLUMBNOTE_HOME`), keyring credentials, and provider/quota health |
-| `plumbcode report` | Export the local session & handover ledger (`.plumbcode/ledger.jsonl`) as text, JSON, or Markdown |
+| `plumbcode report` | Export the session & handover ledger plus each session's result as text, JSON, Markdown, HTML or JUnit XML (`--format`, `--output FILE`); `--out DIR` writes `report.html`, `report.json`, `junit.xml` and `report.md` ([Reports](docs/REPORTS.md)) |
+| `plumbcode guide` | Step-by-step guides for the main workflows (`plumbcode guide TOPIC`, `--print` for all steps at once) |
+| `plumbcode update-check` | Check GitHub for a newer release now; `--off` / `--on` the daily check, `--status` ([Privacy](docs/PRIVACY.md)) |
 | `plumbcode demo` | Run the reproducible CSV parser quota-handover demo |
 | `plumbcode mcp` | Run the read-only MCP server on stdio; `mcp setup --client NAME` connects Claude Desktop, Cursor, VS Code, Claude Code, Codex, Gemini CLI or OpenCode (`--print` writes nothing) |
 | `plumbcode skill` | `install` copies the Claude skill to `~/.claude/skills/plumbcode/`; `path` prints the packaged `SKILL.md` |
@@ -304,9 +315,14 @@ Every session start, provider run, handover, and hook run is appended to `.plumb
 
 ```bash
 plumbcode report                                   # text summary
+plumbcode report --out plumbcode-report            # HTML, JSON, JUnit XML and Markdown
 plumbcode report --format markdown --output report.md
-plumbcode report --format json --session <ID>
+plumbcode report --format json --session ID
 ```
+
+### GitHub Action
+
+`uses: plumbnote/plumbcode@main` (pin a release tag once one includes `action.yml`) installs PlumbCode from PyPI, runs the offline handover demo (or reports the sessions in `.plumbcode/`), writes the four reports, adds a job summary and comments on the pull request. See [docs/GITHUB_ACTION.md](docs/GITHUB_ACTION.md) and [examples/github-action](examples/github-action/); this repository runs it in [.github/workflows/action.yml](.github/workflows/action.yml).
 
 ### Environment variables
 
@@ -317,6 +333,7 @@ All optional. PlumbCode has no `.env` file; it reads these from the process envi
 | `PLUMBNOTE_HOME` | `wizard`, `doctor`, trust | Directory holding `providers.json` and `plumbcode-trust.json` (default `~/.plumbnote`) |
 | `OLLAMA_HOST` | Ollama adapter | Ollama server URL for the availability probe (default `http://127.0.0.1:11434`) |
 | `NO_COLOR` / `FORCE_COLOR` | all output | Disable / force ANSI color |
+| `PLUMBCODE_NO_UPDATE_CHECK` | all commands | `1` turns off the daily check for a newer release on GitHub (also `plumbcode update-check --off`) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `ZAI_API_KEY`, `KILO_API_KEY` | `doctor` | Only checked for presence (never logged) when reporting PlumbCenter credentials |
 | `PLUMBCODE_REF`, `PLUMBCODE_SOURCE`, `PLUMBCODE_HOME` | installers | Git ref to install (default `v1.2.0`; `main` for unreleased code), alternate pip source, venv location for the fallback install |
 
@@ -334,15 +351,25 @@ src/plumbcode/
   git_utils.py    branch / changed files / diff snapshot of the workspace
   hooks.py        pre/post-handover hooks
   trust.py        hash-pinned approval of the commands a workspace config runs
-  ledger.py       usage & handover ledger and `report` exports
+  ledger.py       usage & handover ledger
+  reports.py      `report` in text, JSON, Markdown, HTML and JUnit XML
+  guide.py        `guide` walkthroughs (also served as MCP resources)
+  updater.py      the GitHub-release update check
   doctor.py       `doctor` health checks
-  mcp.py          `mcp` stdio server (read-only tools), `mcp setup` and `skill`
+  mcp.py          `mcp` stdio server (tools, resources, prompts), `mcp setup` and `skill`
   skill/SKILL.md  the Claude skill shipped in the package
+  schema/         JSON Schema for .plumbcode/config.json
   plumbcenter.py  optional PlumbCenter import (metadata only, never secrets)
   wizard.py       interactive setup
   ui.py           dependency-free tables, panels and timeline rendering
   demo.py         self-contained handover demo with simulated providers
 tests/            pytest suite (no network, no real provider accounts)
+docs/             guides and the GitHub Pages site (Jekyll), blog and benchmark
+examples/         runnable examples, each with a README
+plugins/plumbcode Claude Code plugin (MCP server + skill); .claude-plugin/ is the marketplace
+scripts/          benchmark and the Action's pull request comment
+action.yml        the GitHub Action
+server.json       MCP Registry metadata
 install.sh, install.ps1   one-line installers
 ```
 
@@ -385,6 +412,8 @@ GitHub Actions CI (`.github/workflows/ci.yml`) runs the full `pytest` suite, `pl
 - See [CHANGELOG.md](CHANGELOG.md) for version history.
 - See [RELEASE.md](RELEASE.md) for the release & packaging verification checklist.
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and PR guidelines.
+- See [SUPPORT.md](SUPPORT.md) for help, [ROADMAP.md](ROADMAP.md) for what is next and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- See [docs/PRIVACY.md](docs/PRIVACY.md) for every network request PlumbCode makes (no telemetry).
 - See [SECURITY.md](SECURITY.md) for secret isolation (`~/.plumbnote/providers.json` / `PLUMBNOTE_HOME`) and vulnerability reporting.
 
 ## More from Plumbnote

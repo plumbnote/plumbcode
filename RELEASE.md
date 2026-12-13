@@ -26,6 +26,8 @@ Use this checklist before tagging a release (`vX.Y.Z`) or publishing packages.
   .venv-smoke/Scripts/plumbcode demo --json
   ```
 - [ ] Set the version in `src/plumbcode/__init__.py` (`pyproject.toml` reads it from there).
+- [ ] Set the same version in `server.json` (twice), `plugins/plumbcode/plugin.json` and `plugins/plumbcode/.claude-plugin/plugin.json`. `tests/test_parity.py` fails until they match, and the MCP Registry job in `publish.yml` refuses a mismatch.
+- [ ] After the PyPI upload, `publish.yml` lists the version in the MCP Registry (`io.github.plumbnote/plumbcode`) with GitHub OIDC. The registry checks that the PyPI README contains `mcp-name: io.github.plumbnote/plumbcode`, so the first release that includes this marker is the first one it accepts.
 - [ ] Confirm zero third-party runtime dependencies are required.
 
 ## 3. Documentation & Privacy Scrub

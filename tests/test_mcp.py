@@ -61,14 +61,16 @@ def test_stdio_round_trip(tmp_path: Path):
     by_id = {r["id"]: r for r in replies}
     assert len(replies) == 8  # the notification gets no reply
     assert by_id[1]["result"]["protocolVersion"] == "2025-03-26"
-    assert by_id[1]["result"]["capabilities"] == {"tools": {}}
+    assert by_id[1]["result"]["capabilities"] == {"tools": {}, "resources": {}, "prompts": {}}
     assert by_id[1]["result"]["serverInfo"]["name"] == "plumbcode"
     assert by_id[7]["result"]["protocolVersion"] == "2025-06-18"
     assert by_id[2]["result"] == {}
     tools = by_id[3]["result"]["tools"]
-    assert [t["name"] for t in tools] == ["doctor", "session_status", "handover_brief"]
+    assert [t["name"] for t in tools] == ["doctor", "session_status", "handover_brief", "get_reference"]
     for tool in tools:
-        assert tool["description"] and tool["inputSchema"]["required"] == ["workspace"]
+        assert tool["description"] and tool["inputSchema"]["required"] == (
+            [] if tool["name"] == "get_reference" else ["workspace"]
+        )
         assert tool["inputSchema"]["additionalProperties"] is False
     status = by_id[4]["result"]
     assert status["isError"] is False

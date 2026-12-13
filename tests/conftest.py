@@ -74,6 +74,8 @@ def _block_real_provider_clis(monkeypatch, tmp_path_factory, request):
     monkeypatch.setitem(sys.modules, "keyring", None)
     # Ollama probes go to a closed loopback port unless a test sets its own host.
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")
+    # No test ever asks GitHub for the latest release (tests that need the check unset this).
+    monkeypatch.setenv("PLUMBCODE_NO_UPDATE_CHECK", "1")
 
     real_init = subprocess.Popen.__init__
 
