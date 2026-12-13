@@ -3,12 +3,12 @@
 #   curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbcode/main/install.sh | sh
 #
 # Env overrides:
-#   PLUMBCODE_REF     git ref to install (default: the v1.2.0 release tag; "main" for unreleased code)
+#   PLUMBCODE_REF     git ref to install (default: the v1.3.0 release tag; "main" for unreleased code)
 #   PLUMBCODE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBCODE_REF)
 #   PLUMBCODE_HOME    venv location when neither pipx nor uv is available (default: ~/.local/share/plumbcode)
 set -eu
 
-REF="${PLUMBCODE_REF:-v1.2.0}"
+REF="${PLUMBCODE_REF:-v1.3.0}"
 if [ "$REF" = main ]; then
     printf '%s\n' "plumbcode-install: note: installing the unreleased main branch (beta); unset PLUMBCODE_REF to install the latest release"
 fi
